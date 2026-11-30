@@ -1,0 +1,166 @@
+"""############################################################
+# Filename: test_compiler.py
+# Description:  every example compiles, every check refuses a program
+#               that is wrong in exactly that way, and 
+#               encoding round-trips
+#
+#
+# Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
+# Revision Date: 11/30/2026
+############################################################"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+from reflex_c import CompileError, compile_file, compile_text, isa as I
+
+PROGRAMS = Path(__file__).resolve().parents[2] / "programs"
+GOOD = sorted(PROGRAMS.glob("*.rfx"))
+HDR = "clock 50MHz\npin a = in[0]\npin y = out[0] idle 0\npin od = uio[1] open-drain idle z\n"
+
+
+def bad(body, pattern, header=HDR):
+    with pytest.raises(CompileError) as e:
+        compile_text(header + body, "t.rfx")
+    assert re.search(pattern, str(e.value)), str(e.value)
+    return str(e.value)
+
+
+@pytest.mark.parametrize("path", GOOD, ids=lambda p: p.name)
+def test_examples_compile_without_warnings(path):
+    img = compile_file(path)
+    assert img.warnings == []
+    assert len(img.words) == 4 * len(img.states) <= I.N_RULES
+    assert len(img.consts) <= I.N_CONST
+    assert all(0 <= w < 1 << 64 for w in img.words)
+    # every output form is produced
+    assert img.hex().count("\n") == I.N_RULES
+    assert len(img.loader_bytes()) == 5 * len(img.csr_writes())
+    assert "iCall write_RULE_DATA_HI" in img.pdl()
+    assert img.listing().startswith("REFLEX listing")
+
+
+def test_pack_unpack_roundtrip():
+    f = dict(src=17, evt=1, qual_en=1, qual_src=13, qual_lvl=1, tmr_cond=3, p1_ch=12,
+             p1_op=6, p2_ch=3, p2_op=4, data_op=5, smp_src=15, cnt_op=3, tmr_op=11,
+             const_idx=9, next=63, next_alt=42, alt_cond=2, f_event=1, f_error=0,
+             f_halt=1, f_alt_only=1)
+    assert I.unpack(I.pack(**f)) == f
+    with pytest.raises(ValueError):
+        I.pack(next=64)
+
+
+def test_real_units_become_cycles():
+    img = compile_text(HDR + "const B = 115200 baud\nconst H = 1MHz / 2\nconst U = 4.7us\n"
+                       "state S:\n  on a rise: timer A = B -> T\n"
+                       "state T:\n  on timer A: timer A = H -> U\n"
+                       "state U:\n  on timer A: timer A = U -> S\n")
+    assert img.consts == [434, 25, 235]
+
+
+def test_same_program_other_clock():
+    src = (PROGRAMS / "uart_tx.rfx").read_text()
+    assert compile_text(src.replace("50MHz", "25MHz")).consts == [217]
+
+
+# one test per check
+
+def test_refuses_value_that_does_not_fit_16_bits():
+    bad("const SLOW = 300 baud\nstate S:\n  on a rise: timer A = SLOW\n", "does not fit 16 bits")
+
+
+def test_refuses_unknown_state_pin_const():
+    bad("state S:\n  on a rise: -> NOWHERE\n", "unknown state 'NOWHERE'")
+    bad("state S:\n  on b rise: drive y 1\n", "unknown pin 'b'")
+    bad("state S:\n  on a rise: timer A = NOPE\n", "cannot understand value")
+
+
+def test_refuses_fifth_rule_and_65th_state():
+    bad("state S:\n" + "  on a rise: drive y 1\n" * 5, "has 5 rules")
+    body = "".join(f"state S{i}:\n  on a rise: -> S{(i + 1) % 65}\n" for i in range(65))
+    bad(body, "65 states")
+
+
+def test_refuses_17_constants():
+    body = "".join(f"state S{i}:\n  on a rise: timer A = {100 + i}us -> S{(i + 1) % 17}\n"
+                   for i in range(17))
+    bad(body, "17 distinct constants")
+
+
+def test_refuses_open_drain_driven_high():
+    bad("state S:\n  on a rise: drive od 1\n", "open-drain pin 'od' is never driven high")
+    bad("state S:\n  on a rise: nop\n", "cannot idle driven high",
+        header="clock 50MHz\npin a = in[0]\npin od = uio[1] open-drain idle 1\n")
+
+
+def test_refuses_wrong_pin_directions():
+    bad("state S:\n  on a rise: drive a 1\n", "dedicated input and cannot be driven")
+    bad("state S:\n  on y rise: nop\n", "dedicated output and cannot be a trigger")
+    bad("state S:\n  on a rise: release y\n", "cannot be released")
+
+
+def test_refuses_rule_that_does_not_fit_one_word():
+    bad("state S:\n  on a rise: drive y 1; drive od 0; toggle y\n", "at most 2 pins|same pin")
+    bad("state S:\n  on a rise: shift a; load_tx\n", "only one data operation")
+    bad("state S:\n  on a rise: timer A = 5us; cnt = 12\n", "only one constant")
+    bad("state S:\n  on a rise: timer A = 5us; timer B = 9us\n", "only one timer")
+    bad("state S:\n  on a rise: capture; timer A = meas\n", "capture combines only")
+    bad("state S:\n  on a rise if a high and od low: nop\n", "only one pin/data condition")
+
+
+def test_refuses_timer_shorter_than_busy_window():
+    msg = bad("const T = 60ns\nstate S:\n  on a rise: timer A = T -> U\n"
+              "state U:\n  on timer A: -> S\n", "cannot run sooner than 7 cycles")
+    assert "rule fetch takes 6 cycles" in msg
+    bad("const T = 20ns\nstate S:\n  on a rise: timer A = T\n", "sooner than 2 cycles")
+    compile_text(HDR + "const T = 140ns\nstate S:\n  on a rise: timer A = T -> U\n"
+                       "state U:\n  on timer A: -> S\n")
+
+
+def test_deadline_met_when_engine_is_armed():
+    img = compile_text(HDR + "state S:\n  on a rise entry_gap 140ns deadline 80ns: drive y 1 -> T\n"
+                             "state T:\n  on a fall entry_gap 140ns deadline 80ns: drive y 0 -> S\n")
+    assert [r.worst_cycles for st in img.states for r in st.rules] == [4, 4]
+
+
+def test_deadline_refused_with_the_path_that_breaks_it():
+    msg = bad("state S:\n  on a rise: drive y 1 -> T\n"
+              "state T:\n  on a fall deadline 100ns: drive y 0 -> S\n",
+              "deadline 100 ns cannot be met in state T")
+    assert "10 cycles = 200 ns" in msg
+    assert "after S rule 0" in msg and "rule fetch keeps the engine busy 6 cycles" in msg
+    assert "entry_gap 140ns" in msg
+
+
+def test_deadline_shorter_than_fixed_latency_is_always_refused():
+    msg = bad("state S:\n  on a rise gap 40ns deadline 60ns: toggle y\n", "cannot be met")
+    assert "fixed reaction alone is too slow" in msg
+
+
+def test_warnings():
+    img = compile_text(HDR + "state S:\n  on a rise: drive y 1\n  on a rise: drive y 0\n"
+                             "state DEAD:\n  on a fall: -> S\n")
+    text = "\n".join(img.warnings)
+    assert "can never fire" in text and "state DEAD is unreachable" in text
+    img = compile_text(HDR + "state S:\n  on a rise if od low: drive y 1\n"
+                             "  on a rise if a high: drive y 0\n")
+    assert "overlaps" in img.warnings[0]
+    # conditional rule followed by a catch-all is the normal idiom: no warning
+    assert compile_text(HDR + "state S:\n  on a rise if od low: drive y 1\n"
+                              "  on a rise: drive y 0\n").warnings == []
+
+
+# the deliberately bad example programs
+
+@pytest.mark.parametrize("name,pattern", [
+    ("i2c_target_slow_clock.rfx", r"deadline 900 ns cannot be met"),
+    ("i2c_od_driven_high.rfx", r"open-drain pin 'sda' is never driven high"),
+    ("spi_target_no_gap.rfx", r"deadline 100 ns cannot be met in state XFER"),
+    ("timer_in_fetch.rfx", r"cannot run sooner than 7 cycles"),
+])
+def test_bad_programs_are_refused(name, pattern):
+    with pytest.raises(CompileError) as e:
+        compile_file(PROGRAMS / "bad" / name)
+    assert re.search(pattern, str(e.value)), str(e.value)
