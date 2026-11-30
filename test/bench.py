@@ -1,0 +1,233 @@
+"""Shared cocotb bench for REFLEX: clock/reset, host port driver, lockstep.
+
+Every test that uses Bench runs the RTL (or gate netlist) in lockstep with the
+Python reference model: at every rising clock edge the chip's outputs are
+compared with the model's, then the model is stepped with the chip's inputs.
+Set REFLEX_LOCKSTEP=0 to switch the comparison off (faster, less checking).
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles, RisingEdge
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "compiler"))
+sys.path.insert(0, str(ROOT))
+
+from reflex_c import isa as I  # noqa: E402
+from reflex_c.model import Model  # noqa: E402
+
+CLK_NS = 20
+TCK_HALF = 4          # clk cycles per TCK half period
+
+# ui_in bit positions
+TCK, TMS, TDI = 0, 1, 2
+
+
+class Bench:
+    _active = None            # the bench whose monitor is running
+
+    def __init__(self, dut):
+        self.dut = dut
+        self.clk = dut.clk
+        self.model = Model()
+        self.lockstep = os.environ.get("REFLEX_LOCKSTEP", "1") != "0"
+        self.ui = 0b010           # TMS idles high
+        self.ext_low = 0
+        self.cycles = 0
+        self.fired = []           # (cycle, state, rule) from the model
+        self.record_fired = False
+        self._mon = None
+
+    # ------------------------------------------------------------- plumbing
+    def _apply(self):
+        self.dut.ui_raw.value = self.ui
+        self.dut.ext_low.value = self.ext_low
+
+    def set_in(self, idx, val):
+        """Drive protocol input in[idx] (ui_in[3+idx])."""
+        bit = 1 << (3 + idx)
+        self.ui = (self.ui | bit) if val else (self.ui & ~bit)
+        self.dut.ui_raw.value = self.ui
+
+    def pull(self, ch, low):
+        """Pull uio line ch low (True) or let it go (False)."""
+        bit = 1 << ch
+        self.ext_low = (self.ext_low | bit) if low else (self.ext_low & ~bit)
+        self.dut.ext_low.value = self.ext_low
+
+    def set_uio(self, ch, val):
+        """Drive uio line ch from outside as a push-pull source."""
+        self.pull(ch, not val)
+
+    def line(self, ch):
+        return (int(self.dut.uio_line.value) >> ch) & 1
+
+    def out(self, idx):
+        """Protocol output out[idx] (uo_out[3+idx])."""
+        return (int(self.dut.uo_out.value) >> (3 + idx)) & 1
+
+    @property
+    def evt(self):
+        return (int(self.dut.uo_out.value) >> 1) & 1
+
+    @property
+    def error(self):
+        return (int(self.dut.uo_out.value) >> 2) & 1
+
+    async def start(self):
+        if Bench._active is not None:        # a test may restart the chip
+            Bench._active._mon.cancel()
+            Bench._active._clk_task.cancel()
+        Bench._active = self
+        self._clk_task = cocotb.start_soon(Clock(self.clk, CLK_NS, unit="ns").start())
+        self.dut.ena.value = 1
+        self._apply()
+        self.dut.rst_n.value = 0
+        await ClockCycles(self.clk, 5)
+        self.dut.rst_n.value = 1
+        self.model.reset()
+        # no clock edge may pass between releasing reset and the first model step
+        self._mon = cocotb.start_soon(self._monitor())
+        await ClockCycles(self.clk, 3)
+
+    async def _monitor(self):
+        dut, m = self.dut, self.model
+        while True:
+            await RisingEdge(self.clk)
+            self.cycles += 1
+            if self.lockstep:
+                got = (int(dut.uo_out.value), int(dut.uio_out.value), int(dut.uio_oe.value))
+                exp = (m.uo_out, m.uio_out, m.uio_oe)
+                assert got == exp, (
+                    f"lockstep mismatch at cycle {self.cycles}: "
+                    f"chip uo_out={got[0]:08b} uio_out={got[1]:08b} uio_oe={got[2]:08b}, "
+                    f"model uo_out={exp[0]:08b} uio_out={exp[1]:08b} uio_oe={exp[2]:08b} "
+                    f"(model state {m.state}, phase {m.phase}, host bit {m.bitcnt}, "
+                    f"last read addr {m.shin & 0x7F if m.bitcnt >= 8 else None})")
+            m.step(int(dut.ui_in.value), int(dut.uio_in.value))
+            if self.record_fired and m.fired is not None:
+                self.fired.append((self.cycles,) + m.fired)
+
+    # ------------------------------------------------------------ host port
+    def _host(self, tck=None, tms=None, tdi=None):
+        for bit, v in ((TCK, tck), (TMS, tms), (TDI, tdi)):
+            if v is not None:
+                self.ui = (self.ui | (1 << bit)) if v else (self.ui & ~(1 << bit))
+        self.dut.ui_raw.value = self.ui
+
+    async def _frame(self, bits_out, n_in=0):
+        await RisingEdge(self.clk)
+        self._host(tck=0, tms=0)
+        await ClockCycles(self.clk, TCK_HALF)
+        for b in bits_out:
+            self._host(tck=0, tdi=b)
+            await ClockCycles(self.clk, TCK_HALF)
+            self._host(tck=1)
+            await ClockCycles(self.clk, TCK_HALF)
+        val = 0
+        for _ in range(n_in):
+            self._host(tck=0, tdi=0)
+            await ClockCycles(self.clk, TCK_HALF)
+            val = (val << 1) | (int(self.dut.uo_out.value) & 1)
+            self._host(tck=1)
+            await ClockCycles(self.clk, TCK_HALF)
+        self._host(tck=0)
+        await ClockCycles(self.clk, 2)
+        self._host(tms=1)
+        await ClockCycles(self.clk, TCK_HALF)
+        return val
+
+    async def csr_write(self, addr, data):
+        word = (1 << 39) | ((addr & 0x7F) << 32) | (data & 0xFFFFFFFF)
+        await self._frame([(word >> i) & 1 for i in range(39, -1, -1)])
+
+    async def csr_read(self, addr):
+        cmd = addr & 0x7F
+        return await self._frame([(cmd >> i) & 1 for i in range(7, -1, -1)], 32)
+
+    async def load(self, image, run=True):
+        """Load a compiled program image (list of (addr, data) CSR writes)."""
+        for addr, data in image.csr_writes(run=run):
+            await self.csr_write(addr, data)
+
+    async def run(self):
+        """Start a program that was loaded with run=False."""
+        await self.csr_write(I.CSR_CTRL, I.CTRL_RUN | I.CTRL_INIT)
+
+    async def go(self):
+        await self.csr_write(I.CSR_CTRL, I.CTRL_RUN | I.CTRL_GO)
+
+    async def tx_push(self, *data):
+        for b in data:
+            await self.csr_write(I.CSR_TX_FIFO, b)
+
+    async def rx_pop(self):
+        v = await self.csr_read(I.CSR_RX_FIFO)
+        return (v & 0xFF) if v & 0x100 else None
+
+    async def rx_drain(self):
+        out = []
+        while True:
+            v = await self.rx_pop()
+            if v is None:
+                return out
+            out.append(v)
+
+    async def status(self):
+        v = await self.csr_read(I.CSR_STATUS)
+        return {"state": v & 0x3F, "phase": (v >> 6) & 3, "run": (v >> 8) & 1,
+                "tx_empty": (v >> 9) & 1, "tx_full": (v >> 10) & 1,
+                "rx_empty": (v >> 11) & 1, "rx_full": (v >> 12) & 1,
+                "evt": (v >> 13) & 1, "err": (v >> 14) & 1,
+                "cnt": (v >> 16) & 0xFF, "sr": (v >> 24) & 0xFF}
+
+    async def errors(self):
+        return (await self.csr_read(I.CSR_ERROR)) & I.ERR_ALL
+
+    async def clear_flags(self):
+        await self.csr_write(I.CSR_ERROR, I.ERR_ALL | I.EVT_CLEAR)
+
+    async def cycles_wait(self, n):
+        await ClockCycles(self.clk, n)
+
+    async def wait_evt(self, timeout=2_000_000):
+        for _ in range(timeout):
+            await RisingEdge(self.clk)
+            if self.evt:
+                return
+        raise AssertionError("timed out waiting for EVT")
+
+
+# ------------------------------------------------------------------ helpers
+import re  # noqa: E402
+
+from reflex_c import compile_text  # noqa: E402
+
+PROGRAMS = ROOT / "programs"
+
+
+def program(name, consts=None, subs=()):
+    """Compile programs/<name>, optionally with constants replaced (the same
+    program at another speed) or text substituted (e.g. swapped clock edges)."""
+    src = (PROGRAMS / name).read_text()
+    for cname, value in (consts or {}).items():
+        src, n = re.subn(rf"(?m)^const\s+{cname}\s*=.*$", f"const {cname} = {value}", src)
+        assert n == 1, f"constant {cname} not found in {name}"
+    for a, b in subs:
+        assert a in src, f"'{a}' not found in {name}"
+        src = src.replace(a, b)
+    return compile_text(src, name)
+
+
+def swap_edges(src_name):
+    """Substitutions that swap 'sclk rise' and 'sclk fall'."""
+    return (("sclk rise", "sclk @@"), ("sclk fall", "sclk rise"), ("sclk @@", "sclk fall"))
+
+
+def bit(sig, n):
+    return (int(sig.value) >> n) & 1
