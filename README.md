@@ -1,4 +1,4 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
+  ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
 
 # Tiny Tapeout Verilog Project Template
 
@@ -40,3 +40,18 @@ The GitHub action will automatically build the ASIC files using [LibreLane](http
   - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
   - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
   - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+
+## Run it
+
+    pip install -r test/requirements.txt      # cocotb, pytest; plus iverilog, verilator, yosys
+    make lint
+    make compiler        # compiler + reference model tests
+    make prog            # compile programs/*.rfx into build/ (hex, bin, pdl, listing)
+    make sim             # full RTL suite, about 3 minutes
+    make synth           # Yosys check and cell counts
+    make formal          # SymbiYosys + Yices: the proofs
+    make mutate          # deliberate bugs the proofs must catch
+
+See a program refused:
+
+    cd compiler && python3 -m reflex_c build ../programs/bad/i2c_target_slow_clock.rfx
