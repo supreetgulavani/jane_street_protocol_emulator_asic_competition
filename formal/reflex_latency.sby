@@ -1,0 +1,44 @@
+# Run with Yices (smtbmc yices); Z3 also works but takes hours.
+#
+# Headline proof: fixed 4-cycle reaction, for any program and any host.
+#
+# Also proves the lemmas it rests on: synchronizer depth, "the matched rule is
+# the executed rule", the action stage per pin op, exact EXEC/FETCH windows,
+# no lost events, FIFO safety, open-drain safety, reset values.
+#
+# Two abstractions make the result general rather than weaker:
+#   * the rule memory returns ANY 64-bit word on every read (src/reflex_mem.sv)
+#   * the host port is cut out: every host output is free in every cycle
+#
+# Task 'reach' is the non-vacuity check and is expected to FAIL: it asks the
+# solver for a trace in which the headline trigger actually occurs.
+[tasks]
+prove
+reach
+
+[options]
+prove: mode prove
+prove: depth 6
+reach: mode bmc
+reach: depth 16
+reach: expect fail
+
+[engines]
+prove: smtbmc yices
+reach: smtbmc yices
+
+[script]
+prove: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv
+reach: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST -DFORMAL_REACH reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv
+hierarchy -top reflex_core
+prep -top reflex_core
+
+[files]
+../src/reflex_core.sv
+../src/reflex_host.sv
+../src/reflex_seq.sv
+../src/reflex_rules.sv
+../src/reflex_io.sv
+../src/reflex_timer.sv
+../src/reflex_data.sv
+../src/reflex_mem.sv
