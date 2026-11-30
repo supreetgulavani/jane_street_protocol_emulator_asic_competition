@@ -45,3 +45,33 @@ Using Surfer
 ```sh
 surfer tb.fst
 ```
+# REFLEX tests
+
+    make                                   # whole RTL suite (about 3 minutes)
+    make COCOTB_TEST_MODULES=test_i2c      # one module
+    make COCOTB_TEST_MODULES=test_random REFLEX_SEEDS=40 REFLEX_RANDOM_CYCLES=20000
+    make GATES=yes                         # gate level: needs gate_level_netlist.v and PDK_ROOT
+    make SRAM=ihp PDK_ROOT=...             # RTL with the real IHP SRAM macro model
+    REFLEX_LOCKSTEP=0 make                 # without the reference-model comparison
+
+| File | What it tests |
+|---|---|
+| `test_core.py` | the engine's own claims: 4-cycle latency, fetch window, lost-event reporting, priority, open-drain enforcement, FIFO errors, halt/step, host registers |
+| `test_uart.py` | UART TX at 3 rates, RX, 3% tolerance, framing error, auto-baud |
+| `test_spi.py` | SPI controller and target, modes 0 to 3, maximum SCLK |
+| `test_i2c.py` | I2C controller (write, read, 100/400 kHz, stretching, NACK, arbitration) and target |
+| `test_onewire.py` | 1-Wire reset/presence, write and read slots |
+| `test_pulsewire.py` | the invented protocol at three bit periods |
+| `test_random.py` | random rule words + random pins + random host traffic, in lockstep |
+
+`bench.py` is shared: clock, reset, the host-port driver, program loading
+through the pins, and the lockstep monitor that compares every output pin
+with the reference model on every clock edge of every test.
+
+`models/` holds the other end of each bus, written from the protocol
+specifications. `../checkers/` holds the timing checkers.
+
+`tb.v` models the 8 `uio` lines as wired-AND with pull-ups and passes inputs
+through one falling-edge register so simulation has no races at the clock
+edge. That register makes simulated input-to-output delays up to half a
+clock period (10 ns) longer than the chip's.
