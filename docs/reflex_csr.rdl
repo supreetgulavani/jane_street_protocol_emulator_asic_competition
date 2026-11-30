@@ -1,0 +1,43 @@
+// REFLEX control/status registers for gen_tool:
+//     gen-tool build reflex_csr.rdl --tap
+// The same map is implemented by hand behind the serial loader in
+// src/reflex_host.sv (register index = address / 4 here).
+// NOT YET RUN THROUGH gen_tool: written from docs/architecture.md section 7.
+
+addrmap reflex_csr {
+    name = "REFLEX control and status";
+    default regwidth = 32;
+    default sw = rw;
+    default hw = r;
+
+    reg { field { swacc; singlepulse = false; } run[0:0] = 0;
+          field { singlepulse; } init[1:1] = 0;
+          field { singlepulse; } step[2:2] = 0;
+          field { singlepulse; } go[3:3] = 0;
+          field { singlepulse; } srst[4:4] = 0; } CTRL @ 0x00;
+
+    reg { default sw = r; default hw = w;
+          field {} state[5:0]; field {} phase[7:6]; field {} run[8:8];
+          field {} tx_empty[9:9]; field {} tx_full[10:10];
+          field {} rx_empty[11:11]; field {} rx_full[12:12];
+          field {} evt[13:13]; field {} err[14:14];
+          field {} cnt[23:16]; field {} sr[31:24]; } STATUS @ 0x04;
+
+    reg { field {} addr[7:0] = 0; field { singlepulse; } read[31:31] = 0; } RULE_ADDR @ 0x08;
+    reg { field { hw = rw; we; } data[31:0] = 0; } RULE_DATA_LO @ 0x0C;
+    reg { field { hw = rw; we; swmod; } data[31:0] = 0; } RULE_DATA_HI @ 0x10;
+    reg { field { hw = rw; we; } addr[3:0] = 0; } CONST_ADDR @ 0x14;
+    reg { field { hw = rw; we; swmod; } data[15:0] = 0; } CONST_DATA @ 0x18;
+    reg { field { sw = w; swmod; } data[7:0] = 0; } TX_FIFO @ 0x1C;
+    reg { default sw = r; default hw = w;
+          field { swacc; } data[7:0]; field {} valid[8:8]; } RX_FIFO @ 0x20;
+    reg { default sw = r; default hw = w;
+          field {} meas[15:0]; field {} now[31:16]; } TIMESTAMP @ 0x24;
+    reg { default hw = w; default woclr;
+          field {} rule[0:0] = 0; field {} overrun[1:1] = 0; field {} tx_ovf[2:2] = 0;
+          field {} tx_unf[3:3] = 0; field {} rx_ovf[4:4] = 0; field {} evt[8:8] = 0; } ERROR @ 0x28;
+    reg { field {} od[7:0] = 0; field {} init_oe[15:8] = 0;
+          field {} init_val[28:16] = 0; field {} msb_first[31:31] = 0; } CHAN_CFG @ 0x2C;
+    reg { field {} match[7:0] = 0; field {} mask[15:8] = 0; } MATCH @ 0x30;
+    reg { default sw = r; field {} id[31:0] = 0x52464C58; } ID @ 0x34;
+};

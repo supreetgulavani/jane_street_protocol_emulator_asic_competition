@@ -1,0 +1,135 @@
+# Verification
+
+State on 18 Nov 2026 (first RTL 16 Nov; formal and SRAM-model runs added 18 Nov). Every number below was produced by a run in
+this repository; where something was not run, it says so.
+
+## What was run
+
+| Layer | Tool | Result |
+|---|---|---|
+| Lint | Verilator `-Wall` | clean |
+| Compiler + reference model | pytest | 33 of 33 pass |
+| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.0 + Icarus | 42 of 42 pass, 2.2 million clock cycles compared |
+| Protocol tests vs independent bus models | own models in `test/models` | part of the 42 |
+| Timing checkers | `checkers/` | part of the 42 |
+| Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; plus 40 seeds × 20 000 cycles | pass; 89 194 rule firings, no mismatch (coverage weak, see below) |
+| Synthesis | Yosys 0.33 | no latches, 5 318 cells + SRAM macro (`docs/area.md`) |
+| Formal | SymbiYosys + Yices 2.6.5 | **proven** (k-induction, depth 6), non-vacuity confirmed, 9 of 9 deliberate bugs caught |
+| Gate-level simulation | | **not run**: no hardened netlist yet |
+| RTL with the real IHP SRAM model | `RM_IHPSG13_1P_256x64_c2_bm_bist` Verilog model | 42 of 42 pass (`make -C test SRAM=ihp PDK_ROOT=...`) |
+| Tiny Tapeout GDS / precheck | | **not run** (`docs/hardening.md`) |
+| FPGA / real devices | | not done |
+| Coverage numbers | | not measured |
+
+`cocotbext-uart/spi/i2c` were not used; the bus models are small and written
+here from the specifications.
+
+## Protocol results (RTL simulation, 50 MHz)
+
+| Program | Shown | Measured |
+|---|---|---|
+| UART TX | 9600, 115200, 1 Mbaud from one program, one constant changed | worst edge error 0.06% of a bit |
+| UART RX | start detect, mid-bit sampling, framing error → ERROR | receives from a sender 3% fast and 3% slow |
+| UART auto-baud | learns the rate from 0x55 | locked at 57 600, 250 000, 921 600 with no rate in the program |
+| SPI controller | modes 0 to 3, multi-byte frames | MOSI setup/hold 500 ns at 1 MHz; 140 ns at 3.57 MHz (the structure's maximum) |
+| SPI target | modes 0 to 3 | 5 MHz in all modes at 5 clock phases; MISO valid ≥ 20 ns before the controller samples (simulation is 10 ns pessimistic) |
+| I2C controller | write, read, ACK check, NACK → ERROR + STOP, clock stretching, arbitration loss | 99 kHz and 379 kHz; every UM10204 minimum met (table below) |
+| I2C target | START/STOP detect, address match, ACK, write, read, repeated START, other address ignored | bus timing met at 100 and 400 kHz |
+| 1-Wire | reset/presence, no-presence → ERROR, write and read slots (Read ROM) | 27 one-slots, 4 zero-slots, 1 reset, all legal; slots 70.1 to 80.3 µs |
+| PULSEWIRE (invented) | request/reply at 5, 8.3 and 40 µs bit periods the program was never told | turnaround 2P + 90..100 ns; reply period exactly P |
+
+I2C controller minimums seen on the bus, ns (limit in brackets):
+
+| | tHD;STA | tLOW | tHIGH | tSU;DAT | tSU;STO | period |
+|---|---|---|---|---|---|---|
+| Standard | 4200 (4000) | 5900 (4700) | 4180 (4000) | 3500 (250) | 4440 (4000) | 10 080 (10 000) |
+| Fast | 700 (600) | 1800 (1300) | 840 (600) | 1200 (100) | 840 (600) | 2640 (2500) |
+
+Engine claims, measured (`test_core`):
+
+- pin edge → pin response: 4 clock edges in 60 of 60 randomly spaced trials;
+- an edge arriving 1..6 cycles after a state change is served in 10..5
+  cycles, 7 or more cycles after: 4 (the table in `docs/architecture.md`);
+- two edges inside one fetch window raise OVERRUN;
+- raw rule words that try to drive an open-drain channel high never do.
+
+## Formal
+
+`formal/reflex_latency.sby`; properties are listed in `formal/README.md`.
+All results below were run with Yices 2.6.5 (Z3 needed hours for the same
+problems; Yices needs seconds).
+
+| Task | Result | Time |
+|---|---|---|
+| `prove` (k-induction, depth 6) | **pass**: base case and induction | 3 s |
+| `reach` (non-vacuity, must fail) | fails as required: a trace from reset in which the headline trigger fires and its response is checked, at step 10 | 50 s |
+| `make mutate` (9 deliberate bugs + control) | every real bug caught, control and equivalent mutant pass | about 1 min |
+
+The headline property holds for **every** rule program (memory returns any
+word) and **every** host behaviour (host outputs free): an edge first sampled
+at clock edge 1 changes the output at edge 4, and the output has not changed
+at edge 3. So exactly 4, not "at most 4".
+
+### Mutation check
+
+A proof that passes might be proving nothing. `formal/mutate.py` breaks the
+design in known ways and requires the proof to fail:
+
+| Mutation | Caught by |
+|---|---|
+| M1 push-pull output drives the inverted value | action stage |
+| M2 matcher's level path skips one synchronizer flop | synchronizer lemma |
+| M3 action register loads every cycle | not caught, correctly: behaviour is identical (equivalent mutant) |
+| M4 priority prefers rule 1 over rule 0 | priority |
+| M5 events arriving during a fetch are not held | no lost events |
+| M6 rule fetch one cycle longer | exact busy windows |
+| M7 TX FIFO overflow not reported | FIFO safety |
+| M8 open-drain channel driven high | headline + action stage |
+| M9 one synchronizer flop removed (reacts in 3) | synchronizer lemma |
+| M0 no change (control) | not caught, correctly |
+
+The first version of this table had M2 passing. That exposed two weak
+properties (bug log 10 and 11) and one tautology (12), now fixed.
+
+## Bug log
+
+| # | Bug | Caught by | Kind |
+|---|---|---|---|
+| 1 | SPI target program had no `entry_gap` on two rules with deadlines | compiler deadline check | program |
+| 2 | I2C controller ran at 108 kHz in Standard-mode (period 9.24 µs) | I2C timing checker | program |
+| 3 | With a stretching target the I2C period dropped to 9.98 µs: the engine reacts 3 cycles sooner when it is already armed, and the margin had depended on that | I2C timing checker | program |
+| 4 | Bench released reset one clock edge before starting the model; the free-running counter was off by one | random lockstep, seen on TDO while reading TIMESTAMP | bench |
+| 5 | UART checker rejected a legal 1.14-bit stop bit | review of a failing test | checker |
+| 6 | PULSEWIRE requester model read back its own release as the reply's first edge | protocol test | bus model |
+| 7 | 1-Wire device model measured every short low pulse as 30 µs | 1-Wire checker | bus model |
+| 8 | Proof passed vacuously (host signals tied to 0 by a width mismatch) | non-vacuity check | proof harness |
+| 9 | Proof started from an arbitrary state instead of reset | formal base case | proof harness |
+| 10 | Synchronizer lemma checked the internal flop, not the signal the matcher reads as a level | mutation M2 | property |
+| 11 | Headline property checked "output right by edge 4", not "not before edge 4" | mutation M2 analysis | property |
+| 12 | Core-level open-drain property was a tautology (`x & ~od & od == 0`); open drain is enforced by construction at the top level, and by the action-stage lemma inside | review during mutation work | property |
+
+Design changes that came out of verification:
+
+- A host read of an empty RX FIFO was an error; polling a FIFO until
+  "valid = 0" is normal use, so it now just returns valid = 0.
+- PULSEWIRE first seemed to need two timers started by one rule. A new timer
+  op was added and then removed again: the second timer is started by the
+  next rule, which always runs exactly 7 cycles later, and its constant is
+  shortened by those 140 ns. The invented protocol runs on unchanged RTL.
+
+Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
+non-vacuity check 1, mutation check 3 (all in the proof itself). **No RTL bug has been found yet.** That is weaker news
+than it sounds: the RTL and the reference model were written by the same
+author from the same document on the same day (`docs/ai_tools.md`), so
+lockstep agreement was likely. The protocol models and checkers are the
+independent evidence; gate-level simulation and real devices are still to come.
+
+## Next, in order
+
+1. First harden with the SRAM macro; then `make gl`.
+2. Human review of the spec numbers in `checkers/` and of the bus models.
+3. Better random generator: in the 40-seed run a seed exercised a median of
+   9 of its 32 rules, and one exercised none (the program gets stuck in a
+   state whose triggers never come). Bias next states towards unvisited
+   states and measure field coverage.
+4. IJTAG front door when `gen_tool --tap` is ready (`docs/reflex_csr.rdl`).

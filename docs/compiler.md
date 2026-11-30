@@ -1,0 +1,137 @@
+# The REFLEX compiler
+
+`compiler/reflex_c`: pure Python, no dependencies.
+
+    cd compiler
+    python3 -m reflex_c build ../programs/uart_tx.rfx -o ../build
+    python3 -m reflex_c check ../programs/*.rfx
+
+Outputs per program: `.hex` (`$readmemh` image of the rule memory), `.bin`
+(byte stream for the serial loader, 5 bytes per register write), `.pdl`
+(`iCall write_<REG>` sequence for the gen_tool IJTAG path), `.lst` (listing
+with addresses, words and computed timings), `.json`.
+
+## The language
+
+One `.rfx` file per protocol. `#` starts a comment.
+
+    clock 50MHz
+    bitorder lsb                         # or msb (default)
+    const BIT = 115200 baud              # real units, converted to cycles
+    pin tx = out[0] idle 1               # out[n], in[n], or uio[n] push-pull|open-drain
+    match 0xA0 mask 0xFE                 # optional: for 'match' conditions
+
+    state IDLE:
+      on tx_ready: load_tx; cnt = 8; drive tx 0; timer A = BIT -> DATA
+    state DATA:
+      on timer A: drive tx data; shift 1; cnt--; timer A = BIT -> DATA | cnt==0 -> STOP
+
+The first state in the file is where the program starts.
+
+**Values:** `ns us ms s`, `Hz kHz MHz` (meaning one period), `baud` (one bit
+time), `cycles`, or a plain integer. A value may be followed by `* k` or
+`/ k`. Times are rounded to the nearest cycle; the listing shows the result
+and the error.
+
+**Rule:** `on <trigger> [if <cond> [and <cond>]] [gap <t>] [entry_gap <t>] [deadline <t>]: <actions> [-> NEXT [| <branch> -> ALT [!flag]]]`
+
+| Triggers | |
+|---|---|
+| `<pin> rise` / `fall` / `high` / `low` | |
+| `timer A`, `timer B` | expiry event |
+| `timer A elapsed` / `running` | level |
+| `host_go`, `always`, `tx_ready`, `tx_empty`, `cnt==0`, `cnt!=0`, `match`, `nomatch` | |
+
+| Conditions (`if`) | |
+|---|---|
+| `<pin> high` / `low`, `cnt==0`, `cnt!=0`, `match`, `nomatch`, `tx_ready`, `tx_empty` | at most one |
+| `A elapsed`, `B elapsed`, `A running` | at most one |
+
+| Actions | |
+|---|---|
+| `drive <pin> 0\|1\|data\|next\|sample`, `release <pin>`, `toggle <pin>` | at most 2 pins per rule |
+| `shift <pin>\|0\|1\|data`, `sample <pin>\|data` | |
+| `load_tx`, `store_rx`, `xchg`, `load <const>`, `load_meas` | one per rule |
+| `cnt = <n>`, `cnt--` | |
+| `timer A\|B = <const>\|meas\|meas/2\|meas*2`, `stop A\|B`, `capture` | one timer per rule |
+| `event`, `error`, `halt` | flags |
+
+**Branch:** `| cnt==0 -> S`, `| cnt!=0 -> S`, `| sample==1 -> S`,
+`| sample==0 -> S`, `| match -> S`, `| nomatch -> S`. Flags written after the
+branch target with `!` (`| sample==1 -> NACK !error`) apply only when the
+branch is taken.
+
+Without `->` a rule stays in its state, which costs no rule fetch.
+
+## Checks
+
+Errors (no output is produced):
+
+| Check | Example message |
+|---|---|
+| names exist | `unknown state 'NOWHERE'` |
+| the program fits | `state S has 5 rules; a state holds 4`, `65 states`, `17 distinct constants` |
+| values fit | `constant SLOW = 166667 does not fit 16 bits (300 baud at 50 MHz)` |
+| a rule fits one word | `a rule can use only one constant`, `a rule can change at most 2 pins` |
+| pin directions | `'a' is a dedicated input and cannot be driven` |
+| **open drain** | `open-drain pin 'sda' is never driven high; use 'release sda'` |
+| **timer vs busy window** | `timer A = T_PULSE is 3 cycles (60 ns), but the rule that follows cannot run sooner than 7 cycles (140 ns) after this one: it changes state, and the rule fetch takes 6 cycles` |
+| **deadlines** | below |
+
+Warnings: unreachable states, a rule shadowed by an earlier unconditional rule
+with the same trigger, overlapping conditional triggers, an `always` rule
+that spins in place, `drive ... data` in a rule that loads a new byte.
+
+## Deadlines: timing proved at compile time
+
+Because the hardware's reaction is a fixed number of cycles, a timing
+requirement from a datasheet can be written on the rule and checked:
+
+    on scl fall if match entry_gap 600ns deadline 900ns: drive sda 0 -> W_ACK
+
+reads: "this edge needs its response within 900 ns (I2C tVD;ACK); the bus
+guarantees the edge comes at least 600 ns (tHIGH) after the rule that entered
+this state".
+
+For each such rule the compiler takes the fixed reaction (4 cycles) and adds
+the longest time the engine can still be busy when the edge arrives, over
+every rule that can lead to this state: 6 cycles after a state change, 1
+after a rule that stayed. `gap` (same state) and `entry_gap` (state change)
+are the programmer's statements about the bus; each removes the busy cycles
+it covers. The listing prints the bound and the assumptions for every rule
+with a pin edge trigger.
+
+A miss is an error with the path that causes it. `programs/bad/` holds
+programs that must be refused; this is the I2C target compiled for a 6 MHz
+clock:
+
+    i2c_target_slow_clock.rfx:28: error: deadline 900 ns cannot be met in state A_W
+      worst case: 8 cycles = 1333.33 ns at 6 MHz
+      = 4 cycles fixed reaction + 4 cycles waiting
+      path: after RW rule 0 (line 25): rule fetch keeps the engine busy 6 cycles; the declared gap of 600 ns covers only 3 of them
+      to meet it: if the bus guarantees this edge comes at least 1166.67 ns after that rule, say so with 'entry_gap 1166.67ns'; otherwise restructure so the state is not entered just before the edge
+
+What the check does not do: it trusts `gap` and `entry_gap` (they are
+assumptions about the other side, printed in the listing), and it does not
+bound rules triggered by levels or timers, whose timing is exact by
+construction.
+
+## Writing a new protocol
+
+1. Write the timing diagram's constants at the top, in the datasheet's units.
+2. One state per phase of the diagram in which the set of interesting events
+   is the same. Keep bit loops inside one state (no `->`).
+3. Put a `deadline` on every rule that answers an edge within a specified time.
+4. `python3 -m reflex_c build`, read the listing, fix what the compiler refuses.
+5. Test against a model written from the specification, not from the program.
+
+`programs/pulsewire.rfx` with `docs/pulsewire.md` is a complete example of a
+protocol built this way.
+
+## Reference model
+
+`reflex_c.model.Model` executes the encoded binary cycle by cycle: `step(ui_in,
+uio_in)` per rising clock edge, then read `uo_out`, `uio_out`, `uio_oe`. It
+includes the host port, so a program is loaded into the model through the
+same pin-level frames as into the chip. It is the golden model for the
+lockstep checks in `test/`.

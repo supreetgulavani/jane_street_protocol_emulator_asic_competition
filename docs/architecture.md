@@ -1,0 +1,177 @@
+# REFLEX architecture
+
+Status: frozen for the first RTL (16 Nov 2026). Every number marked *decide*
+in the build plan is locked here. The Python reference model
+(`compiler/reflex_c/model.py`) is written from this document.
+
+## 1. Execution model
+
+- The engine is always in one of 64 **states**. A state holds up to 4 **rules**.
+- A rule is: **trigger** (an event or level, plus an optional pin/data
+  condition, plus an optional timer condition) → **actions** (up to 2 pins,
+  one data op, one counter op, one timer op, flags) → **next state**, with an
+  optional alternative next state.
+- All 4 rules of the current state are evaluated in parallel in every armed
+  cycle. If several match, the lowest rule index wins.
+- Time is an input like any other: a timer expiring is an event that rules
+  trigger on, exactly like a pin edge.
+
+## 2. Pin map
+
+| Pins | Use |
+|---|---|
+| `ui_in[0]` | TCK: host clock |
+| `ui_in[1]` | TMS: host frame select, active low |
+| `ui_in[2]` | TDI: host data in |
+| `ui_in[7:3]` | `in[0..4]`: 5 protocol inputs |
+| `uo_out[0]` | TDO: host data out |
+| `uo_out[1]` | EVT: sticky event flag, set by rules |
+| `uo_out[2]` | ERROR: OR of the sticky error flags |
+| `uo_out[7:3]` | `out[0..4]`: 5 protocol outputs |
+| `uio[7:0]` | 8 bidirectional channels, each push-pull or open-drain |
+
+Pin index used inside rule words: 0..7 = `uio[0..7]`, 8..12 = `in[0..4]` when
+read, `out[0..4]` when driven.
+
+**Open-drain is enforced in hardware.** For a channel configured open-drain,
+`uio_out` is forced to 0, so the pad can only pull low or float, whatever the
+rule program says. "Drive 1" on such a channel releases it.
+
+From reset until a program is started, every output is 0 and every channel is
+released. A program's idle levels apply when the host starts it.
+
+## 3. Pipeline and the latency guarantee
+
+| Clock edge | What happens |
+|---|---|
+| 1, 2 | two-flop synchronizer |
+| 3 | edge detect, 4 parallel matchers, priority; the winning rule is registered |
+| 4 | the rule's actions are registered into the output flops |
+
+**A pin edge that reaches an armed engine changes an output pin exactly 4
+clock edges after the edge that first sampled it** (80 ns at 50 MHz, plus
+clock-to-pad delay). This is proven formally for every possible rule program
+and every host behaviour (`formal/reflex_latency.sby`, checked against
+deliberate bugs by `make mutate`) and measured in simulation (`test_core`).
+
+All guarantees are in cycles, so a slower clock never breaks a proof.
+
+### When the engine is not armed
+
+The matcher is off in two situations, both of fixed length:
+
+| After | Busy cycles | Next rule can match |
+|---|---|---|
+| a rule that stays in its state (EXEC) | 1 | 2 cycles after the previous match |
+| a rule that changes state (EXEC + 5-cycle rule fetch) | 6 | 7 cycles after the previous match |
+
+Events that arrive during a busy window are held in sticky latches and shown
+to the matcher in the first armed cycle. Worst-case reaction is therefore
+4 + 1 = 5 cycles inside a state and 4 + 6 = 10 cycles straight after a state
+change. Measured (`test_core.fetch_window_holds_events`):
+
+| Second edge arrives N cycles after the first | 1 | 2 | 3 | 4 | 5 | 6 | 7+ |
+|---|---|---|---|---|---|---|---|
+| Reaction, cycles | 10 | 9 | 8 | 7 | 6 | 5 | 4 |
+
+**An event is shown to the matcher in exactly one armed cycle.** If no rule
+of the current state listens for it in that cycle, it is dropped: that is how
+a state ignores what it does not care about. If the *same* event occurs twice
+inside one busy window, the second cannot be represented; the engine sets the
+OVERRUN error flag instead of losing it silently.
+
+The compiler knows these three numbers (4, 1, 6) and uses them to check every
+`deadline` in a program. See `docs/compiler.md`.
+
+### What it implies for speed (50 MHz clock)
+
+| Use | Limit | Why |
+|---|---|---|
+| SPI target | 5 MHz SCLK | MISO must follow SCLK within half a period: 4 cycles = 80 ns < 100 ns |
+| SPI controller (two-state program) | 3.57 MHz SCLK | each clock edge is a state change: half period ≥ 7 cycles |
+| UART | 5 Mbaud and below | bit time ≥ 10 cycles for mid-bit sampling |
+| I2C, 1-Wire | far inside the budget | |
+
+## 4. Rule memory and fetch
+
+- 64 states × 4 rules × 64 bits = 16 Kbit, in **one IHP macro
+  `RM_IHPSG13_1P_256x64_c2_bm_bist`** (784.48 × 118.78 µm). One read returns
+  one whole rule. Address = `{state[5:0], rule[1:0]}`.
+  (The plan's strawman was 32 states in two 512×32 macros. The 256×64 macro
+  gives twice the states in one macro and one read per rule.)
+- On entering a new state a fetch FSM reads its 4 rules into a rule cache of
+  flops. Fetch takes exactly 5 cycles: 4 addresses, and the synchronous read
+  data of rule *k* is captured one cycle after its address.
+- A rule that returns to its own state does not refetch, so bit loops cost
+  nothing: the fetch is only paid once per protocol phase.
+- The SRAM output goes only into the rule cache flops. No combinational path
+  leads from the SRAM to a pin.
+
+## 5. Timers
+
+- Two 16-bit down-counters, A and B. Load sources: a constant from the
+  16 × 16-bit constant table, or the measured interval (×1, ÷2, ×2).
+- **Timer semantics are exact:** if a rule loads a timer with N, the rule
+  triggered by that timer runs exactly N cycles after it (N ≥ 2 inside a
+  state, N ≥ 7 across a state change). No hidden +1 or +2.
+- Loading or stopping a timer discards its pending event.
+- **Capture:** a free-running 16-bit counter `now`; the `capture` action does
+  `meas ← now − stamp; stamp ← now`. Two captures in two rules give the exact
+  number of cycles between the two triggering events, because both events
+  pass through the same fixed pipeline. This is what auto-baud and PULSEWIRE
+  use: time measured on the wire becomes an operand.
+
+## 6. Data path
+
+- 8-bit shift register; bit order (MSB or LSB first) is a per-program setting.
+- 8-bit counter with "zero" usable as a trigger, a condition and a branch.
+- Match: `((sr ^ MATCH) & MASK) == 0`, usable as trigger, condition and branch.
+- 8-byte TX FIFO (host pushes, rules pop) and RX FIFO (rules push, host pops).
+- The bit shifted in comes from any pin, as it was in the cycle the rule
+  matched (same snapshot as the trigger), or is a constant 0/1.
+
+## 7. Host port
+
+Week-1 loader on the TCK/TMS/TDI/TDO pins: SPI mode 0 framing with TMS as
+frame select, 40-bit frames, oversampled by `clk` (TCK ≤ clk/8). No second
+clock domain exists in the chip.
+
+- write: `{1, addr[6:0], data[31:0]}`, MSB first
+- read: `{0, addr[6:0]}`, then 32 more clocks return the data on TDO
+
+| Addr | Register | Notes |
+|---|---|---|
+| 0 | CTRL | [0] run, [1] init (restart at state 0, apply idle levels), [2] step (one rule, then stop), [3] go (event for `host_go`), [4] soft reset (FIFOs, flags). Bits 1..4 act when written |
+| 1 | STATUS | [5:0] state, [7:6] phase, [8] run, [9] tx empty, [10] tx full, [11] rx empty, [12] rx full, [13] EVT, [14] any error, [23:16] counter, [31:24] shift register |
+| 2 | RULE_ADDR | [7:0] address; writing with bit 31 set reads that rule into RULE_DATA |
+| 3 | RULE_DATA_LO | |
+| 4 | RULE_DATA_HI | writing stores `{HI, LO}` at RULE_ADDR and increments it |
+| 5 | CONST_ADDR | |
+| 6 | CONST_DATA | write stores and increments; read returns the entry |
+| 7 | TX_FIFO | write pushes a byte |
+| 8 | RX_FIFO | read pops: [8] valid, [7:0] byte |
+| 9 | TIMESTAMP | [31:16] now, [15:0] measured interval |
+| 10 | ERROR | [0] rule-raised, [1] overrun (lost event), [2] TX overflow, [3] TX underflow, [4] RX overflow, [8] EVT. Write 1 to clear |
+| 11 | CHAN_CFG | [7:0] open-drain, [15:8] idle output enable, [28:16] idle value, [31] MSB first |
+| 12 | MATCH | [7:0] match, [15:8] mask |
+| 13 | ID | 0x52464C58 ("RFLX") |
+
+The same map is in `docs/reflex_csr.rdl` for gen_tool. The serial framing
+sits in front of a plain `csr_we / csr_re / addr / data` interface inside
+`reflex_host.sv`; the gen_tool IJTAG bridge replaces only the framing.
+
+## 8. Modules
+
+| Module | Contents |
+|---|---|
+| `reflex_io` | synchronizers, edge detect, sticky event latches, output flops, open-drain logic |
+| `reflex_mem` | SRAM wrapper (behavioural, IHP macro, or "any word" for proofs) |
+| `reflex_seq` | state, phase, fetch FSM, run / halt / single-step |
+| `reflex_rules` | rule cache, 4 matchers, priority, action register |
+| `reflex_timer` | timers A and B, constant table, capture |
+| `reflex_data` | shift register, counter, match, FIFOs |
+| `reflex_host` | serial loader, registers, sticky flags |
+| `reflex_core` | wiring, action decode |
+| `tt_um_supreetgulavani_reflex` | Tiny Tapeout pins |
+
+One clock domain. Every flop that matters is reset synchronously by `rst_n`.
