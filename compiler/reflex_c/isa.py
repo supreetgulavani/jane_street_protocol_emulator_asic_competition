@@ -1,0 +1,115 @@
+"""############################################################
+# Filename: isa.py
+# Description: 	rule-word layout and machine constants
+# 
+# - RTL has its own decode in src/reflex_rules.sv
+#
+#
+# Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
+# Revision Date: 11/30/2026
+############################################################"""
+
+N_STATES = 64
+RULES_PER_STATE = 4
+N_RULES = N_STATES * RULES_PER_STATE
+N_CONST = 16
+FIFO_DEPTH = 8
+
+# Latency facts the compiler reasons with (all in clock cycles)
+LATENCY = 4          # pin edge -> pin response, engine armed
+BUSY_STAY = 1        # non-armed cycles after a rule that stays in its state
+BUSY_MOVE = 6        # non-armed cycles after a rule that changes state
+MIN_TIMER_STAY = BUSY_STAY + 1   # smallest exact timer period, same state
+MIN_TIMER_MOVE = BUSY_MOVE + 1   # smallest exact timer period across a fetch
+
+# rule word fields: name -> (lsb, width) 
+FIELDS = {
+    "src":       (0, 5),
+    "evt":       (5, 2),
+    "qual_en":   (7, 1),
+    "qual_src":  (8, 4),
+    "qual_lvl":  (12, 1),
+    "tmr_cond":  (13, 2),
+    "p1_ch":     (15, 4),
+    "p1_op":     (19, 3),
+    "p2_ch":     (22, 4),
+    "p2_op":     (26, 3),
+    "data_op":   (29, 3),
+    "smp_src":   (32, 4),
+    "cnt_op":    (36, 2),
+    "tmr_op":    (38, 4),
+    "const_idx": (42, 4),
+    "next":      (46, 6),
+    "next_alt":  (52, 6),
+    "alt_cond":  (58, 2),
+    "f_event":   (60, 1),
+    "f_error":   (61, 1),
+    "f_halt":    (62, 1),
+    "f_alt_only": (63, 1),
+}
+assert sum(w for _, w in FIELDS.values()) == 64
+
+# trigger sources (src)
+SRC_NEVER, SRC_ALWAYS, SRC_TMRA, SRC_TMRB = 0, 1, 2, 3
+SRC_CNTZ, SRC_GO, SRC_TXNE, SRC_MATCH = 4, 5, 6, 7
+SRC_PIN0 = 16            # 16..23 = uio[0..7], 24..28 = in[0..4]
+N_PINS = 13              # pin index 0..7 = uio, 8..12 = in / out
+
+EVT_RISE, EVT_FALL, EVT_HIGH, EVT_LOW = 0, 1, 2, 3
+
+# qualifier sources (qual_src): 0..12 pins, then pseudo-pins
+QUAL_CNTZ, QUAL_MATCH, QUAL_TXNE = 13, 14, 15
+
+TC_NONE, TC_A_ELAPSED, TC_B_ELAPSED, TC_A_RUNNING = 0, 1, 2, 3
+
+# pin ops
+P_NONE, P_LOW, P_HIGH, P_RELEASE, P_TOGGLE, P_DATA, P_NEXT, P_SAMPLE = range(8)
+
+# data ops
+D_NONE, D_SHIFT, D_LOAD_TX, D_STORE_RX, D_XCHG, D_LOAD_CONST, D_LOAD_MEAS = range(7)
+
+# sample sources (smp_src): 0..12 pins, then constants / data bit
+SMP_ZERO, SMP_ONE, SMP_DATA = 13, 14, 15
+
+C_NONE, C_DEC, C_LOAD8, C_LOAD_CONST = range(4)
+
+(T_NONE, T_A_CONST, T_B_CONST, T_A_MEAS, T_A_MEAS_HALF, T_A_MEAS_DBL,
+ T_B_MEAS, T_B_MEAS_HALF, T_B_MEAS_DBL, T_CAPTURE, T_CAPTURE_A_CONST,
+ T_CAPTURE_B_CONST, T_STOP_A, T_STOP_B) = range(14)
+
+A_NEVER, A_CNTZ, A_SAMPLE, A_MATCH = range(4)
+
+# host CSR map
+CSR_CTRL, CSR_STATUS, CSR_RULE_ADDR, CSR_RULE_LO, CSR_RULE_HI = 0, 1, 2, 3, 4
+CSR_CONST_ADDR, CSR_CONST_DATA, CSR_TX_FIFO, CSR_RX_FIFO = 5, 6, 7, 8
+CSR_TIMESTAMP, CSR_ERROR, CSR_CHAN_CFG, CSR_MATCH, CSR_ID = 9, 10, 11, 12, 13
+
+CTRL_RUN, CTRL_INIT, CTRL_STEP, CTRL_GO, CTRL_SRST = 1, 2, 4, 8, 16
+
+ERR_RULE, ERR_OVERRUN, ERR_TX_OVF, ERR_TX_UNF, ERR_RX_OVF = 1, 2, 4, 8, 16
+ERR_ALL = 0x1F
+EVT_CLEAR = 1 << 8
+
+ID_VALUE = 0x52464C58    # "RFLX"
+
+PH_IDLE, PH_FETCH, PH_READY, PH_EXEC = range(4)
+
+
+def pack(**kw):
+    """Build a 64-bit rule word from named fields."""
+    w = 0
+    for name, val in kw.items():
+        lsb, width = FIELDS[name]
+        if not 0 <= val < (1 << width):
+            raise ValueError(f"field {name}={val} does not fit {width} bits")
+        w |= val << lsb
+    return w
+
+
+def unpack(word):
+    return {n: (word >> lsb) & ((1 << w) - 1) for n, (lsb, w) in FIELDS.items()}
+
+
+def cfg_word(od, init_oe, init_val, msb_first):
+    return (od & 0xFF) | ((init_oe & 0xFF) << 8) | ((init_val & 0x1FFF) << 16) | (
+        (1 if msb_first else 0) << 31)
