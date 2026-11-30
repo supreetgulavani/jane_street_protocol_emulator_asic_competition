@@ -1,0 +1,31 @@
+# UART receiver that learns the baud rate.
+# The sender first transmits the sync byte 0x55. Its start bit is one bit time
+# wide, low, with an edge on each side: capture on both edges and the engine
+# holds the bit time as a measured number of clock cycles. After that every
+# timer is loaded from the measurement instead of from a constant.
+#
+# Works for bit times from about 10 to 65535 clock cycles (5 Mbaud to 763
+# baud at 50 MHz).
+
+clock 50MHz
+bitorder lsb
+
+pin rx = in[0]
+
+state SYNC:                     # wait for the sync byte's start bit
+  on rx fall: capture -> M1
+state M1:                       # its end: meas = one bit time
+  on rx rise: capture; cnt = 4 -> M2
+state M2:                       # 0x55 has 4 more rising edges; the last starts the stop bit
+  on rx rise: cnt-- -> M2 | cnt==0 -> IDLE
+
+state IDLE:
+  on rx fall: timer A = meas/2 -> START
+state START:
+  on timer A if rx low: cnt = 8; timer A = meas -> DATA
+  on timer A: -> IDLE
+state DATA:
+  on timer A: shift rx; cnt--; timer A = meas -> DATA | cnt==0 -> STOP
+state STOP:
+  on timer A if rx high: store_rx; event -> IDLE
+  on timer A: error -> IDLE

@@ -1,0 +1,30 @@
+# BAD ON PURPOSE: the entry_gap assumptions are removed, so the first clock
+# edge may arrive while the engine is still fetching the XFER rules.
+# SPI target, CPHA = 0  (mode 0 as written; swap 'sclk rise' and 'sclk fall'
+# for mode 2).
+# The whole transfer runs in one state, so no rule fetch ever sits between
+# two clock edges: MISO follows SCLK after the fixed 4-cycle reaction.
+#
+# Timing this program needs from the controller (checked by the compiler):
+#   chip select to first clock edge   >= 140 ns
+#   SCLK half period                  >= 100 ns  (5 MHz) for the MISO deadline
+# Host: preload reply bytes in the TX FIFO (0xFF is sent when it is empty);
+# received bytes land in the RX FIFO.
+
+clock 50MHz
+bitorder msb
+const FILL = 0xFF
+
+pin sclk = in[1]
+pin mosi = in[2]
+pin cs   = in[3]
+pin miso = uio[0] push-pull idle z
+
+state IDLE:
+  on cs fall if tx_ready: load_tx; cnt = 8; drive miso next -> XFER
+  on cs fall: load FILL; cnt = 8; drive miso next -> XFER
+state XFER:
+  on cs rise: release miso -> IDLE
+  on sclk rise gap 40ns deadline 100ns: shift mosi; cnt--
+  on sclk fall if cnt==0 gap 40ns deadline 100ns: xchg; cnt = 8; drive miso next
+  on sclk fall gap 40ns deadline 100ns: drive miso data

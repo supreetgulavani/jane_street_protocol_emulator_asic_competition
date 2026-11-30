@@ -1,0 +1,26 @@
+# SPI target, CPHA = 1  (mode 3 as written; swap 'sclk rise' and 'sclk fall'
+# for mode 1).
+# Data changes on the leading edge and is sampled on the trailing edge. The
+# last byte of a frame has no clock edge after it, so it is stored when chip
+# select rises.
+
+clock 50MHz
+bitorder msb
+const FILL = 0xFF
+
+pin sclk = in[1]
+pin mosi = in[2]
+pin cs   = in[3]
+pin miso = uio[0] push-pull idle z
+
+state IDLE:
+  on cs fall if tx_ready: load_tx; cnt = 8 -> XFER
+  on cs fall: load FILL; cnt = 8 -> XFER
+state XFER:
+  on cs rise: release miso -> END
+  on sclk rise entry_gap 140ns gap 40ns deadline 100ns: shift mosi; cnt--
+  on sclk fall if cnt==0 entry_gap 140ns gap 40ns deadline 100ns: xchg; cnt = 8; drive miso next
+  on sclk fall entry_gap 140ns gap 40ns deadline 100ns: drive miso data
+state END:
+  on always if cnt==0: store_rx -> IDLE       # a whole last byte is waiting
+  on always: -> IDLE

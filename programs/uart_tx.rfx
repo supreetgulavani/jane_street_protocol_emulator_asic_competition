@@ -1,0 +1,19 @@
+# UART transmitter, 8N1.
+# The baud rate is one constant; nothing else changes between 9600 and 1 Mbaud.
+# Host: push bytes into the TX FIFO. The engine sends them and raises EVT
+# after each byte.
+
+clock 50MHz
+bitorder lsb
+const BIT = 115200 baud
+
+pin tx = out[0] idle 1
+
+state IDLE:
+  on tx_ready: load_tx; cnt = 8; drive tx 0; timer A = BIT -> DATA
+state DATA:
+  on timer A: drive tx data; shift 1; cnt--; timer A = BIT -> DATA | cnt==0 -> STOP
+state STOP:
+  on timer A: drive tx 1; timer A = BIT -> DONE
+state DONE:
+  on timer A: event -> IDLE

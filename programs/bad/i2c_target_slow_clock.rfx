@@ -1,0 +1,54 @@
+# BAD ON PURPOSE: i2c_target.rfx with one change, 'clock 6MHz'.
+# I2C target at 7-bit address 0x50, Standard- and Fast-mode.
+#   write: every data byte goes to the RX FIFO (EVT per byte), each is ACKed
+#   read : bytes come from the TX FIFO (0xFF when it is empty)
+# START and STOP are dual-condition triggers: an SDA edge while SCL is high.
+#
+# tVD;ACK / tVD;DAT (Fast-mode max 0.9 us) are written as deadlines on the
+# rules that drive SDA after an SCL falling edge; the compiler checks them.
+
+clock 6MHz
+bitorder msb
+match 0xA0 mask 0xFE            # address 0x50, R/W bit ignored
+const SEVEN = 7
+const FILL  = 0xFF
+
+pin scl = uio[0] open-drain idle z
+pin sda = uio[1] open-drain idle z
+
+state IDLE:
+  on sda fall if scl high: cnt = SEVEN -> ADDR                 # START
+state ADDR:                     # 7 address bits
+  on scl rise: shift sda; cnt-- -> ADDR | cnt==0 -> RW
+  on sda rise if scl high: -> IDLE                             # STOP
+state RW:                       # 8th bit: direction
+  on scl rise: shift sda -> A_W | sample==1 -> A_R
+
+state A_W:                      # ours? then ACK
+  on scl fall if match entry_gap 600ns deadline 900ns: drive sda 0 -> W_ACK
+  on scl fall: -> IDLE
+state W_ACK:                    # ACK is on the bus; let go after its clock pulse
+  on scl fall entry_gap 600ns deadline 900ns: release sda; cnt = 8 -> W_DATA
+state W_DATA:
+  on scl rise: shift sda; cnt-- -> W_DATA | cnt==0 -> W_END
+  on sda rise if scl high: -> IDLE                             # STOP
+  on sda fall if scl high: cnt = SEVEN -> ADDR                 # repeated START
+state W_END:
+  on scl fall entry_gap 600ns deadline 900ns: store_rx; drive sda 0; event -> W_ACK
+
+state A_R:
+  on scl fall if match entry_gap 600ns deadline 900ns: drive sda 0 -> R_ACK
+  on scl fall: -> IDLE
+state R_ACK:                    # after the ACK clock: first data bit out
+  on scl fall if tx_ready entry_gap 600ns deadline 900ns: load_tx; cnt = 8; drive sda next -> R_DATA
+  on scl fall entry_gap 600ns deadline 900ns: load FILL; cnt = 8; drive sda next -> R_DATA
+state R_DATA:
+  on scl rise: shift 1; cnt--
+  on scl fall if cnt==0 entry_gap 600ns gap 600ns deadline 900ns: release sda -> R_MACK
+  on scl fall entry_gap 600ns gap 600ns deadline 900ns: drive sda data
+state R_MACK:                   # controller's answer: ACK = more, NACK = done
+  on scl rise if sda low: -> R_ACK
+  on scl rise: -> R_DONE
+state R_DONE:
+  on sda rise if scl high: -> IDLE                             # STOP
+  on sda fall if scl high: cnt = SEVEN -> ADDR                 # repeated START

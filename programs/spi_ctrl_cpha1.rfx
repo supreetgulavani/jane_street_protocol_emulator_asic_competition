@@ -1,0 +1,23 @@
+# SPI controller, CPHA = 1  (mode 1; change 'idle 0' on sclk to 'idle 1' for mode 3).
+# Data changes on the leading clock edge and is sampled on the trailing edge.
+# Same structure as spi_ctrl_cpha0.rfx: only which rule drives and which
+# samples is different.
+
+clock 50MHz
+bitorder msb
+const HALF = 1MHz / 2
+
+pin sclk = out[0] idle 0
+pin mosi = out[1] idle 0
+pin cs   = out[2] idle 1
+pin miso = in[0]
+
+state IDLE:
+  on tx_ready: load_tx; cnt = 8; drive cs 0; timer A = HALF -> LEAD
+state LEAD:                     # leading edge: bit out
+  on timer A: toggle sclk; drive mosi data; timer A = HALF -> TRAIL
+state TRAIL:                    # trailing edge: sample
+  on timer A: toggle sclk; shift miso; cnt--; timer A = HALF -> LEAD | cnt==0 -> BYTE
+state BYTE:
+  on timer A if tx_ready: xchg; cnt = 8; timer A = HALF -> LEAD
+  on timer A: store_rx; drive cs 1; event -> IDLE

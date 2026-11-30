@@ -1,0 +1,65 @@
+# I2C controller, write transaction, Standard-mode (100 kHz).
+#   START, then every byte in the TX FIFO (the first is address + W), each
+#   followed by an ACK check, then STOP.
+# Open-drain is enforced by the hardware: 'drive scl 1' would not compile.
+# Clock stretching: after releasing SCL the engine waits for the SCL rising
+# edge it actually sees, however long a target holds the line low.
+# Arbitration: when it sends a 1 and reads back a 0, another controller is
+# driving. The engine lets go of the bus and raises ERROR.
+# NACK raises ERROR and the transaction ends with STOP.
+#
+# Fast-mode (400 kHz) constants: T_HD_STA 0.7us, T_LOW_A 0.6us, T_LOW_B 1.2us,
+# T_HIGH 0.7us, T_SU_STO 0.7us, T_BUF 1.4us.
+
+clock 50MHz
+bitorder msb
+const T_HD_STA = 4.2us          # tHD;STA  >= 4.0 us
+const T_LOW_A  = 2.4us          # SCL low before SDA changes
+const T_LOW_B  = 3.5us          # SDA stable before SCL rises (tSU;DAT >= 250 ns); keeps fSCL <= 100 kHz
+const T_HIGH   = 4.1us          # tHIGH    >= 4.0 us
+const T_SU_STO = 4.3us          # tSU;STO  >= 4.0 us
+const T_BUF    = 5us            # tBUF     >= 4.7 us
+
+pin scl = uio[0] open-drain idle z
+pin sda = uio[1] open-drain idle z
+
+state IDLE:
+  on tx_ready: drive sda 0; timer A = T_HD_STA -> START            # START condition
+state START:
+  on timer A: drive scl 0; load_tx; cnt = 8; timer A = T_LOW_A -> SETUP
+state SETUP:
+  on timer A: drive sda data; timer A = T_LOW_B -> RISE
+state RISE:
+  on timer A: release scl; sample data -> HIGH0 | sample==1 -> HIGH1
+state HIGH0:                    # sending 0
+  on scl rise: shift sda; cnt--; timer A = T_HIGH -> FALL | cnt==0 -> FALL8
+state HIGH1:                    # sending 1: SDA must read back high
+  on scl rise if sda low: error; event -> LOST
+  on scl rise: shift sda; cnt--; timer A = T_HIGH -> FALL | cnt==0 -> FALL8
+state FALL:
+  on timer A: drive scl 0; timer A = T_LOW_A -> SETUP
+state FALL8:                    # byte done: next clock is the ACK bit
+  on timer A: drive scl 0; timer A = T_LOW_A -> ACK_SETUP
+state ACK_SETUP:
+  on timer A: release sda; timer A = T_LOW_B -> ACK_RISE
+state ACK_RISE:
+  on timer A: release scl -> ACK_HIGH
+state ACK_HIGH:
+  on scl rise: sample sda; timer A = T_HIGH -> ACK_FALL | sample==1 -> NACK
+state ACK_FALL:
+  on timer A if tx_ready: drive scl 0; load_tx; cnt = 8; timer A = T_LOW_A -> SETUP
+  on timer A: drive scl 0; timer A = T_LOW_A -> STOP_SETUP
+state NACK:
+  on timer A: drive scl 0; error; timer A = T_LOW_A -> STOP_SETUP
+state STOP_SETUP:
+  on timer A: drive sda 0; timer A = T_LOW_B -> STOP_RISE
+state STOP_RISE:
+  on timer A: release scl -> STOP_HIGH
+state STOP_HIGH:
+  on scl rise: timer A = T_SU_STO -> STOP
+state STOP:
+  on timer A: release sda; event; timer A = T_BUF -> BUSFREE       # STOP condition
+state BUSFREE:
+  on timer A: -> IDLE
+state LOST:                     # arbitration lost; SCL and SDA are already released
+  on host_go: -> IDLE

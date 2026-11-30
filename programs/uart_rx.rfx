@@ -1,0 +1,22 @@
+# UART receiver, 8N1.
+# Start bit edge -> wait half a bit -> check it is still low -> sample 8 bits
+# one bit apart -> check the stop bit. A bad stop bit raises ERROR.
+# Host: EVT is raised per byte; read bytes from the RX FIFO.
+
+clock 50MHz
+bitorder lsb
+const BIT  = 115200 baud
+const HALF = 115200 baud / 2
+
+pin rx = in[0]
+
+state IDLE:
+  on rx fall: timer A = HALF -> START
+state START:
+  on timer A if rx low: cnt = 8; timer A = BIT -> DATA
+  on timer A: -> IDLE                         # a glitch, not a start bit
+state DATA:
+  on timer A: shift rx; cnt--; timer A = BIT -> DATA | cnt==0 -> STOP
+state STOP:
+  on timer A if rx high: store_rx; event -> IDLE
+  on timer A: error -> IDLE                   # framing error

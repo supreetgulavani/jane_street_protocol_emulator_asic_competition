@@ -1,0 +1,50 @@
+# 1-Wire controller, standard speed.
+#   host_go: reset pulse, presence check (no presence -> ERROR), then one
+#   byte exchange per byte in the TX FIFO, least significant bit first.
+# A 1-Wire read slot is a write-1 slot that is sampled, so every byte is an
+# exchange: push 0xFF to read, and the RX FIFO gets what was on the wire.
+#
+# Slot timing (Maxim/ADI application note 126, standard speed):
+#   write 1 / read: low 6 us, sample 9 us later, slot 70 us
+#   write 0       : low 60 us, recovery 10 us
+#   reset         : low 480 us, sample presence 70 us later, wait 410 us
+
+clock 50MHz
+bitorder lsb
+const T_RSTL = 480us
+const T_PDH  = 70us
+const T_RSTH = 410us
+const T_A    = 6us              # low time of a write-1 / read slot
+const T_E    = 9us              # from release to the sample point (15 us into the slot)
+const T_F    = 55us             # sample point to slot end, write 1
+const T_C    = 45us             # sample point to release, write 0 (low 60 us in total)
+const T_D    = 10us             # recovery
+
+pin dq = uio[2] open-drain idle z
+
+state IDLE:
+  on host_go: drive dq 0; timer A = T_RSTL -> RST_LOW
+state RST_LOW:
+  on timer A: release dq; timer A = T_PDH -> RST_SAMPLE
+state RST_SAMPLE:
+  on timer A if dq low: timer A = T_RSTH -> NEXT_BYTE         # presence pulse seen
+  on timer A: error; event -> IDLE
+state NEXT_BYTE:
+  on timer A if tx_ready: load_tx; cnt = 8 -> SLOT
+  on timer A: event -> IDLE
+state SLOT:                     # slot starts: pull low, branch on the bit to send
+  on always: drive dq 0; sample data; timer A = T_A -> W0 | sample==1 -> W1
+state W1:
+  on timer A: release dq; timer A = T_E -> S1
+state S1:
+  on timer A: shift dq; timer A = T_F -> SLOT_END
+state W0:
+  on timer A: timer A = T_E -> S0
+state S0:
+  on timer A: shift dq; timer A = T_C -> REL0
+state REL0:
+  on timer A: release dq; timer A = T_D -> SLOT_END
+state SLOT_END:
+  on timer A: cnt-- -> SLOT | cnt==0 -> BYTE_END
+state BYTE_END:
+  on always: store_rx; timer A = T_D -> NEXT_BYTE
