@@ -1,7 +1,8 @@
 /**************************************************************
 * Filename: reflex_core.sv
-* Description: REFLEX engine without tinytapeout pin wrapper
-* 
+* Description: 	wires the engine together and 
+*				decodes the executing rule
+*
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
 * Revision Date: 11/19/2026
@@ -115,7 +116,7 @@ assign mem_wen  = h_mem_wen;
 assign mem_ren  = h_mem_ren | fetch_ren;
 assign mem_addr = (h_mem_wen | h_mem_ren) ? h_mem_addr : fetch_addr;
 
-reflex_mem u_mem (
+reflex_mem u_mem(
 	.clk (clk),
 	.ren (mem_ren),
 	.wen (mem_wen),

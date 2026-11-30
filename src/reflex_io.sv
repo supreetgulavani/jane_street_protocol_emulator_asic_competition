@@ -1,10 +1,11 @@
 /**************************************************************
 * Filename: reflex_io.sv
-* Description: Pin front end and back end
+* Description:  input sync, edge detect, held events, output 
+*               and open-drain drive
 * 
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/17/2026
+* Revision Date: 11/19/2026
 **************************************************************/
 
 `default_nettype none
@@ -72,7 +73,7 @@ assign overrun = active & ~armed & (|(pend & live));
 always_ff @(posedge clk) begin
     if(!rst_n) begin
         pend <= 29'd0;
-    end else if (init || active || armed) begin
+    end else if (init || !active || armed) begin
         pend <= 29'd0;
     end else begin
         pend <= (pend | live) &~{1'b0, tmr_clr, 26'd0};
@@ -123,7 +124,7 @@ assign p1_en = exec && (p1_op != P_NONE) && !(p2_en && (p1_ch == p2_ch));
 
 genvar c;   // channel number 
 generate
-    for(c = 0; c < 13; c++) begin 
+    for(c = 0; c < 13; c++) begin : g_chan
         logic hit, hit1, hit2;
         logic [2:0] op;
         logic b;
@@ -165,7 +166,7 @@ generate
                     end
                 end
             end
-        end else begin
+        end else begin : g_out
             always_ff @(posedge clk) begin
                 if (!rst_n) begin
                     out_val[c] <= 1'b0;
@@ -209,7 +210,7 @@ endgenerate
         assert (s2 == f_in2);
         assert (prev == f_in3);
         // what the matcher reads as a level is the synchronized value too
-        assert (pin_s == f_in2);
+        assert (pin_sync == f_in2);
         end
         if (rst_n && f_cnt >= 4'd1 && f_hold_q) begin
         // NO LOST EVENTS: anything visible in a cycle where the engine could

@@ -1,8 +1,6 @@
 /**************************************************************
 * Filename: reflex_mem.sv
-* Description:	Rule memory 256x64 bit synchronus read 
-*  				The read data output is registered inside the memory (synchronous read) and
-*				goes only into the rule cache flops, never towards a pin.
+* Description: 256 x 64 rule memory: sim model or IHP SRAM macro
 * 
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)

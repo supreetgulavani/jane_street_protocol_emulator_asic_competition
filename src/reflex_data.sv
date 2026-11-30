@@ -1,8 +1,243 @@
 /**************************************************************
 * Filename: reflex_data.sv
-* Description: 
+* Description:  8-bit shift register, counter, match,
+*                8-byte TX/RX FIFOs
 * 
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
 * Revision Date: 11/19/2026
 **************************************************************/
+
+`default_nettype none
+
+module reflex_data (
+	input  logic        clk,
+    input  logic        rst_n,
+
+    input  logic        init,
+    input  logic        srst,
+    input  logic        exec,
+    input  logic [2:0]  data_op,
+    input  logic [3:0]  smp_src,
+    input  logic [1:0]  cnt_op,
+    input  logic [1:0]  alt_cond,
+    input  logic [12:0] snap,
+    input  logic [7:0]  cval,         // low byte of const[const_idx]
+    input  logic [7:0]  meas,         // low byte of the measured interval
+
+    input  logic        cfg_msb_first,
+    input  logic [7:0]  cfg_match,
+    input  logic [7:0]  cfg_mask,
+
+    // host side of the FIFOs
+    input  logic        tx_push,
+    input  logic [7:0]  tx_wdata,
+    input  logic        rx_pop,
+    output logic [8:0]  rx_rdata,     // {valid, byte}
+
+    output logic        bit_pre,
+    output logic        bit_post,
+    output logic        bit_smp,
+    output logic        alt,          // take next_alt
+
+    output logic        cntz,
+    output logic        mtch,
+    output logic        txne,
+    output logic [7:0]  sr,
+    output logic [7:0]  cnt,
+    output logic        tx_empty,
+    output logic        tx_full,
+    output logic        rx_empty,
+    output logic        rx_full,
+
+    output logic        err_tx_ovf,
+    output logic        err_tx_unf,
+    output logic        err_rx_ovf
+);
+
+localparam logic [2:0] D_SHIFT = 3'd1, D_LOAD_TX = 3'd2, D_STORE_RX = 3'd3, D_XCHG = 3'd4,
+						D_LOAD_CONST = 3'd5, D_LOAD_MEAS = 3'd6;
+localparam logic [1:0] C_DEC = 2'd1, C_LOAD8 = 2'd2, C_LOAD_CONST = 2'd3;
+localparam logic [1:0] A_CNTZ = 2'd1, A_SAMPLE = 2'd2, A_MATCH = 2'd3;
+
+// FIFOs
+logic [7:0] tx_mem[0:7];
+logic [7:0] rx_mem[0:7];
+logic [2:0] tx_wp, tx_rp, rx_wp, rx_rp;
+logic [3:0] tx_cnt, rx_cnt;
+logic [7:0] tx_head;
+
+assign tx_empty = (tx_cnt == 4'd0);
+assign tx_full  = (tx_cnt == 4'd8);
+assign rx_empty = (rx_cnt == 4'd0);
+assign rx_full  = (rx_cnt == 4'd8);
+assign tx_head  = tx_mem[tx_rp];
+assign rx_rdata = rx_empty ? 9'd0 : {1'b1, rx_mem[rx_rp]};
+assign txne     = ~tx_empty;
+
+// sample bit
+assign bit_pre = cfg_msb_first ? sr[7] : sr[0];
+
+always_comb begin
+bit_smp = 1'b0;
+case (smp_src)
+	4'd0:  bit_smp = snap[0];
+	4'd1:  bit_smp = snap[1];
+	4'd2:  bit_smp = snap[2];
+	4'd3:  bit_smp = snap[3];
+	4'd4:  bit_smp = snap[4];
+	4'd5:  bit_smp = snap[5];
+	4'd6:  bit_smp = snap[6];
+	4'd7:  bit_smp = snap[7];
+	4'd8:  bit_smp = snap[8];
+	4'd9:  bit_smp = snap[9];
+	4'd10: bit_smp = snap[10];
+	4'd11: bit_smp = snap[11];
+	4'd12: bit_smp = snap[12];
+	4'd14: bit_smp = 1'b1;
+	4'd15: bit_smp = bit_pre;
+	default: bit_smp = 1'b0;
+endcase
+end
+
+// data op
+logic [7:0] sr_n, cnt_n;
+logic       do_tx_pop, do_rx_push;
+
+always_comb begin
+sr_n       = sr;
+do_tx_pop  = 1'b0;
+do_rx_push = 1'b0;
+err_tx_unf = 1'b0;
+if (exec) begin
+	case (data_op)
+	D_SHIFT:      
+		sr_n = cfg_msb_first ? {sr[6:0], bit_smp} : {bit_smp, sr[7:1]};
+	D_LOAD_TX: begin
+		sr_n       = tx_empty ? 8'hFF : tx_head;
+		do_tx_pop  = ~tx_empty;
+		err_tx_unf = tx_empty;
+	end
+	D_STORE_RX:   
+		do_rx_push = 1'b1;
+	D_XCHG: begin
+		do_rx_push = 1'b1;
+		sr_n       = tx_empty ? 8'hFF : tx_head;
+		do_tx_pop  = ~tx_empty;
+	end
+	D_LOAD_CONST: 
+		sr_n = cval;
+	D_LOAD_MEAS:  
+		sr_n = meas;
+	default: ;
+	endcase
+end
+end
+
+assign bit_post = cfg_msb_first ? sr_n[7] : sr_n[0];
+
+always_comb begin
+cnt_n = cnt;
+if (exec) begin
+	case (cnt_op)
+	C_DEC:        cnt_n = (cnt == 8'd0) ? 8'd0 : cnt - 8'd1;
+	C_LOAD8:      cnt_n = 8'd8;
+	C_LOAD_CONST: cnt_n = cval;
+	default: ;
+	endcase
+end
+end
+
+always_comb begin
+alt = 1'b0;
+case (alt_cond)
+	A_CNTZ:   alt = (cnt_n == 8'd0);
+	A_SAMPLE: alt = bit_smp;
+	A_MATCH:  alt = (((sr_n ^ cfg_match) & cfg_mask) == 8'd0);
+	default:  alt = 1'b0;
+endcase
+end
+
+assign cntz = (cnt == 8'd0);
+assign mtch = (((sr ^ cfg_match) & cfg_mask) == 8'd0);
+
+always_ff @(posedge clk) begin
+if (!rst_n) begin
+	sr  <= 8'd0;
+	cnt <= 8'd0;
+end else if (init) begin
+	sr  <= 8'd0;
+	cnt <= 8'd0;
+end else begin
+	sr  <= sr_n;
+	cnt <= cnt_n;
+end
+end
+
+// FIFO state
+logic tx_push_ok, rx_push_ok, rx_pop_ok;
+
+assign tx_push_ok = tx_push & ~tx_full;
+assign rx_push_ok = do_rx_push & ~rx_full;
+assign rx_pop_ok  = rx_pop & ~rx_empty;
+
+assign err_tx_ovf = tx_push & tx_full;
+assign err_rx_ovf = do_rx_push & rx_full;
+
+integer i;
+always_ff @(posedge clk) begin
+if (!rst_n) begin
+	tx_wp  <= 3'd0;
+	tx_rp  <= 3'd0;
+	tx_cnt <= 4'd0;
+	rx_wp  <= 3'd0;
+	rx_rp  <= 3'd0;
+	rx_cnt <= 4'd0;
+	for (i = 0; i < 8; i = i + 1) begin
+	tx_mem[i] <= 8'd0;
+	rx_mem[i] <= 8'd0;
+	end
+end else begin
+	if (tx_push_ok) begin
+	tx_mem[tx_wp] <= tx_wdata;
+	tx_wp         <= tx_wp + 3'd1;
+	end
+	if (do_tx_pop) tx_rp <= tx_rp + 3'd1;
+	tx_cnt <= tx_cnt + {3'd0, tx_push_ok} - {3'd0, do_tx_pop};
+
+	if (rx_push_ok) begin
+	rx_mem[rx_wp] <= sr;
+	rx_wp         <= rx_wp + 3'd1;
+	end
+	if (rx_pop_ok) rx_rp <= rx_rp + 3'd1;
+	rx_cnt <= rx_cnt + {3'd0, rx_push_ok} - {3'd0, rx_pop_ok};
+
+	if (srst) begin
+	tx_wp  <= 3'd0;
+	tx_rp  <= 3'd0;
+	tx_cnt <= 4'd0;
+	rx_wp  <= 3'd0;
+	rx_rp  <= 3'd0;
+	rx_cnt <= 4'd0;
+	end
+end
+end
+
+`ifdef FORMAL
+  // FIFO SAFETY: counts stay in range and agree with the pointers; a push
+  // into a full FIFO or a rule pop from an empty one always raises its error.
+  always_ff @(posedge clk) begin
+    if (rst_n) begin
+      assert (tx_cnt <= 4'd8);
+      assert (rx_cnt <= 4'd8);
+      assert (tx_cnt[2:0] == (tx_wp - tx_rp));
+      assert (rx_cnt[2:0] == (rx_wp - rx_rp));
+      assert (!(tx_push && tx_full) || err_tx_ovf);
+      assert (!(do_rx_push && rx_full) || err_rx_ovf);
+      assert (!(exec && data_op == D_LOAD_TX && tx_empty) || err_tx_unf);
+      assert (!do_tx_pop || !tx_empty);
+    end
+  end
+`endif
+
+endmodule
