@@ -6,15 +6,49 @@ sections.
 You can also include images in this folder and reference them in the markdown. Each image must be less than
 512 kb in size, and the combined size of all images must be less than 1 MB.
 -->
-
 ## How it works
 
-Explain how your project works
+REFLEX is a reactive rule engine for serial protocols. Instead of a CPU that
+runs instructions or a fixed set of protocol blocks, it holds a small table
+of rules. Each rule says: *when this pin or timer event happens (and this
+condition holds), do these pin, data and timer actions, and go to that
+state.* All rules of the current state are checked in parallel on every
+clock cycle, so the time from a pin edge to the response on another pin is
+always the same: 4 clock cycles (80 ns at 50 MHz).
+
+A protocol is a rule program, written in a small language with real units
+(`115200 baud`, `4.7us`) and compiled to 64-bit rule words. Because the
+hardware's reaction time is fixed, the compiler can check the protocol's
+timing requirements before anything is loaded. UART (with auto-baud), SPI
+controller and target in all four modes, I2C controller and target, 1-Wire
+and a made-up pulse-width protocol are all just programs for the same chip.
+
+Up to 64 states × 4 rules live in an SRAM macro. Two 16-bit timers, an
+interval capture unit, an 8-bit shift register with counter and address
+match, and two 8-byte FIFOs do the rest.
 
 ## How to test
 
-Explain how to use your project
+The host port is on `ui_in[0..2]` (TCK, TMS, TDI) and `uo_out[0]` (TDO). It
+speaks SPI mode 0 with TMS as active-low chip select, 40 bits per frame,
+MSB first, TCK at most 1/8 of the system clock:
+
+- write: `1`, 7-bit register address, 32-bit data
+- read: `0`, 7-bit register address, then 32 clocks to read the data on TDO
+
+1. Run the system clock at 50 MHz (anything lower works; all timing is in cycles).
+2. Read register 13: it returns `0x52464C58` ("RFLX").
+3. Compile a program, for example `python3 -m reflex_c build programs/uart_tx.rfx`,
+   and send the resulting `.bin` file five bytes per frame. The last frame
+   starts the program.
+4. For `uart_tx`: write a byte to register 7 (TX FIFO). It appears on
+   `uo_out[3]` as 115200 baud 8N1, and `uo_out[1]` (EVT) goes high when done.
+
+`uo_out[2]` (ERROR) goes high on a framing error, NACK, FIFO overflow or
+underflow, or a lost event; read register 10 for the cause, write it to clear.
 
 ## External hardware
 
-List external hardware used in your project (e.g. PMOD, LED display, etc), if any
+None required. Useful: a USB-UART adapter, an I2C EEPROM, an SPI flash or a
+1-Wire sensor on the `uio` pins (open-drain channels need pull-ups), and the
+demo board's RP2350 as the host.
