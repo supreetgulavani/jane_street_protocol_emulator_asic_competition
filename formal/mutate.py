@@ -6,7 +6,7 @@ bug and PASS on the control and on equivalent mutants (changes that do not
 alter behaviour). A real bug that passes means a property is missing or too
 weak: this is how a vacuous or tautological property gets found.
 
-    cd formal && python3 mutate.py        (about 1 minute with Yices)
+    cd formal && python3 mutate.py        (proof first, then BMC from reset to confirm each catch; a few minutes with Yices)
 """
 import re
 import shutil
@@ -56,11 +56,28 @@ for name,(f,a,b) in muts.items():
     d=Path(tempfile.mkdtemp(prefix='reflex_mut_'))
     shutil.copytree(R/'src',d/'src'); shutil.copytree(R/'formal',d/'formal',ignore=shutil.ignore_patterns('reflex_latency_*'))
     s=(d/'src'/f).read_text(); (d/'src'/f).write_text(mutate(s,a,b))
-    r=subprocess.run(['timeout','900','sby','-f','reflex_latency.sby','prove'],cwd=d/'formal',capture_output=True,text=True)
-    out=r.stdout
-    done=[l for l in out.splitlines() if ' DONE (' in l]
-    res=('NOT CAUGHT' if 'DONE (PASS' in out else 'caught') if done else 'TIMEOUT'
-    asserts=sorted(set(re.findall(r'failed assertion \S+ at (\S+?\.sv:\d+)',out)))
+    # 1. k-induction proof (seconds). If it passes, the mutant is provably
+    #    harmless to every property: NOT CAUGHT.
+    # 2. If it fails, BMC from reset (task 'bmc', 20 cycles) must find a real
+    #    trace that breaks a property: only then is the mutant "caught". A
+    #    failed induction step alone can start from a state the design never
+    #    reaches, so it is reported as "unconfirmed", which counts as BAD.
+    def sby(task):
+        r=subprocess.run(['timeout','900','sby','-f','reflex_latency.sby',task],cwd=d/'formal',capture_output=True,text=True)
+        out=r.stdout
+        return out, ([l for l in out.splitlines() if ' DONE (' in l] != []), ('DONE (PASS' in out)
+    asserts=[]
+    out,done,passed=sby('prove')
+    if not done:
+        res='TIMEOUT'
+    elif passed:
+        res='NOT CAUGHT'
+    else:
+        out,done,passed=sby('bmc')
+        res='TIMEOUT' if not done else ('unconfirmed' if passed else 'caught')
+        asserts=sorted(set(re.findall(r'failed assertion \S+ at (\S+?\.sv:\d+)',out)))
+        step=re.search(r'failed assertion .* step (\d+)',out)
+        if step: asserts.append(f"(step {step.group(1)} from reset)")
     shutil.rmtree(d, ignore_errors=True)
     expect = 'NOT CAUGHT' if 'must NOT' in name else 'caught'
     ok = res == expect

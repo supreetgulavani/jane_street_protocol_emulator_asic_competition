@@ -12,9 +12,15 @@
 #
 # Task 'reach' is the non-vacuity check and is expected to FAIL: it asks the
 # solver for a trace in which the headline trigger actually occurs.
+#
+# Task 'bmc' checks the same properties as 'prove', but only for 20 cycles
+# from reset. make mutate uses it: a failure there is a real trace from reset,
+# unlike a failed induction step in 'prove', which can start from a state the
+# design never reaches. make formal does not run it.
 [tasks]
 prove
 reach
+bmc
 
 [options]
 prove: mode prove
@@ -22,13 +28,17 @@ prove: depth 6
 reach: mode bmc
 reach: depth 16
 reach: expect fail
+bmc: mode bmc
+bmc: depth 20
 
 [engines]
 prove: smtbmc yices
 reach: smtbmc yices
+bmc: smtbmc yices
 
 [script]
 prove: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv
+bmc: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv
 reach: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST -DFORMAL_REACH reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv
 hierarchy -top reflex_core
 prep -top reflex_core
