@@ -14,7 +14,7 @@ this repository; where something was not run, it says so.
 | Timing checkers | `checkers/` | part of the 42 |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; plus 40 seeds × 20 000 cycles | pass; 89 194 rule firings, no mismatch (coverage weak, see below) |
 | Synthesis | Yosys 0.33 | no latches, 5 318 cells + SRAM macro (`docs/area.md`) |
-| Formal | SymbiYosys + Yices 2.6.5 | **proven** (k-induction, depth 6), non-vacuity confirmed, 9 of 9 deliberate bugs caught |
+| Formal | SymbiYosys + Yices 2.8.0 | **proven** (k-induction, depth 6), non-vacuity confirmed; 8 of 8 deliberate bugs caught, each with a failing trace from reset, and both controls pass |
 | Gate-level simulation | | **not run**: no hardened netlist yet |
 | RTL with the real IHP SRAM model | `RM_IHPSG13_1P_256x64_c2_bm_bist` Verilog model | 42 of 42 pass (`make -C test SRAM=ihp PDK_ROOT=...`) |
 | Tiny Tapeout GDS / precheck | | **not run** (`docs/hardening.md`) |
@@ -56,14 +56,14 @@ Engine claims, measured (`test_core`):
 ## Formal
 
 `formal/reflex_latency.sby`; properties are listed in `formal/README.md`.
-All results below were run with Yices 2.6.5 (Z3 needed hours for the same
-problems; Yices needs seconds).
+Results below were re-run on 1 Dec 2026 with Yices 2.8.0 from the OSS CAD
+Suite (2026-11-30 build). Z3 needed hours for the same problems.
 
 | Task | Result | Time |
 |---|---|---|
-| `prove` (k-induction, depth 6) | **pass**: base case and induction | 3 s |
-| `reach` (non-vacuity, must fail) | fails as required: a trace from reset in which the headline trigger fires and its response is checked, at step 10 | 50 s |
-| `make mutate` (9 deliberate bugs + control) | every real bug caught, control and equivalent mutant pass | about 1 min |
+| `prove` (k-induction, depth 6) | **pass**: base case and induction | 14 s |
+| `reach` (non-vacuity, must fail) | fails as required: a trace from reset in which the headline trigger fires and its response is checked, at step 10 | 62 s |
+| `make mutate` (8 deliberate bugs + 2 controls) | every bug caught with a failing trace from reset; the control and the equivalent mutant pass the proof | about 30 min |
 
 The headline property holds for **every** rule program (memory returns any
 word) and **every** host behaviour (host outputs free): an edge first sampled
@@ -73,20 +73,27 @@ at edge 3. So exactly 4, not "at most 4".
 ### Mutation check
 
 A proof that passes might be proving nothing. `formal/mutate.py` breaks the
-design in known ways and requires the proof to fail:
+design in known ways and requires the proof to fail. Each mutant first runs
+the k-induction proof. If the proof passes, the mutant is not caught. If it
+fails, the mutant counts as caught only when BMC from reset (task `bmc`, up
+to 20 cycles) finds a real trace that breaks a property; a failed induction
+step alone can start from a state the design never reaches.
 
-| Mutation | Caught by |
-|---|---|
-| M1 push-pull output drives the inverted value | action stage |
-| M2 matcher's level path skips one synchronizer flop | synchronizer lemma |
-| M3 action register loads every cycle | not caught, correctly: behaviour is identical (equivalent mutant) |
-| M4 priority prefers rule 1 over rule 0 | priority |
-| M5 events arriving during a fetch are not held | no lost events |
-| M6 rule fetch one cycle longer | exact busy windows |
-| M7 TX FIFO overflow not reported | FIFO safety |
-| M8 open-drain channel driven high | headline + action stage |
-| M9 one synchronizer flop removed (reacts in 3) | synchronizer lemma |
-| M0 no change (control) | not caught, correctly |
+| Mutation | Caught by | Trace from reset |
+|---|---|---|
+| M1 push-pull output drives the inverted value | action stage | step 10 |
+| M2 matcher's level path skips one synchronizer flop | synchronizer lemma | step 5 |
+| M3 action register loads every cycle | not caught, correctly: behaviour is identical (equivalent mutant) | (proof passes) |
+| M4 priority prefers rule 1 over rule 0 | priority | step 8 |
+| M5 events arriving during a fetch are not held | no lost events | step 4 |
+| M6 rule fetch one cycle longer | exact busy windows | step 8 |
+| M7 TX FIFO overflow not reported | FIFO safety | step 10 |
+| M8 open-drain channel driven high | headline | step 10 |
+| M9 one synchronizer flop removed (reacts in 3) | synchronizer lemma | step 5 |
+| M0 no change (control) | not caught, correctly | (proof passes) |
+
+Earlier versions of this document reported "9 of 9". There are 8 real bugs
+and 2 controls, and the old script counted a failed induction step as a catch.
 
 The first version of this table had M2 passing. That exposed two weak
 properties (bug log 10 and 11) and one tautology (12), now fixed.
@@ -107,6 +114,7 @@ properties (bug log 10 and 11) and one tautology (12), now fixed.
 | 10 | Synchronizer lemma checked the internal flop, not the signal the matcher reads as a level | mutation M2 | property |
 | 11 | Headline property checked "output right by edge 4", not "not before edge 4" | mutation M2 analysis | property |
 | 12 | Core-level open-drain property was a tautology (`x & ~od & od == 0`); open drain is enforced by construction at the top level, and by the action-stage lemma inside | review during mutation work | property |
+| 13 | Pending events were cleared whenever the engine was active, so an edge arriving during a rule fetch was lost with no error (`reflex_io.sv`: `active` instead of `!active` in the clear condition). Introduced while moving the RTL into this repository | `test_core.fetch_window_holds_events`, `test_core.lost_event_is_reported`, the I2C controller tests, random lockstep; the no-lost-events lemma | RTL |
 
 Design changes that came out of verification:
 
@@ -118,8 +126,10 @@ Design changes that came out of verification:
   shortened by those 140 ns. The invented protocol runs on unchanged RTL.
 
 Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
-non-vacuity check 1, mutation check 3 (all in the proof itself). **No RTL bug has been found yet.** That is weaker news
-than it sounds: the RTL and the reference model were written by the same
+non-vacuity check 1, mutation check 3 (all in the proof itself), RTL tests and
+lockstep 1 (bug 13, an RTL bug introduced while moving the code, not a design
+error). **No design error in the RTL has been found by these layers.** That is
+weaker news than it sounds: the RTL and the reference model were written by the same
 author from the same document on the same day (`docs/ai_tools.md`), so
 lockstep agreement was likely. The protocol models and checkers are the
 independent evidence; gate-level simulation and real devices are still to come.
