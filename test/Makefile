@@ -21,23 +21,27 @@ PROJECT_SOURCES = tt_um_supreetgulavani_reflex.sv \
                   reflex_io.sv \
                   reflex_timer.sv \
                   reflex_data.sv \
-                  reflex_mem.sv
+                  reflex_mem.sv \
+                  sram_bb.v
+
+# IHP's behavioural model of the SRAM macro (RTL and gate-level simulation).
+# SIM also skips the macro's black-box declaration in src/sram_bb.v.
+SRAM_MODEL = $(CURDIR)/sram_model/RM_IHPSG13_1P_256x64_c2_bm_bist.v \
+             $(CURDIR)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+COMPILE_ARGS += -DSIM -DFUNCTIONAL
 
 ifneq ($(GATES),yes)
 
-# RTL simulation:
-SIM_BUILD				= sim_build/rtl
+# RTL simulation, with the SRAM macro model by default.
+# MEM=behav uses the behavioural flop memory in src/reflex_mem.sv instead
+# (faster, same read/write behaviour).
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
-
-# SRAM=ihp runs the RTL with the real IHP SRAM macro model instead of the
-# behavioural memory (needs PDK_ROOT).
-ifeq ($(SRAM),ihp)
-SIM_BUILD				= sim_build/rtl_sram
-PDK ?= ihp-sg13cmos5l
-COMPILE_ARGS    += -DREFLEX_USE_IHP_SRAM -DFUNCTIONAL
-SRAM_V_DIR ?= $(PDK_ROOT)/$(PDK)/libs.ref/sg13cmos5l_sram/verilog
-VERILOG_SOURCES += $(SRAM_V_DIR)/RM_IHPSG13_1P_256x64_c2_bm_bist.v
-VERILOG_SOURCES += $(SRAM_V_DIR)/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+ifeq ($(MEM),behav)
+SIM_BUILD				= sim_build/rtl_behav
+COMPILE_ARGS    += -DREFLEX_BEHAV_MEM
+else
+SIM_BUILD				= sim_build/rtl
+VERILOG_SOURCES += $(SRAM_MODEL)
 endif
 
 else
@@ -45,8 +49,6 @@ else
 # Gate level simulation:
 SIM_BUILD				= sim_build/gl
 COMPILE_ARGS    += -DGL_TEST
-COMPILE_ARGS    += -DFUNCTIONAL
-COMPILE_ARGS    += -DSIM
 # Cell models for the PDK in $(PDK) (ihp-sg13cmos5l or ihp-sg13g2), e.g. sg13cmos5l_stdcell.v
 PDK ?= ihp-sg13cmos5l
 PDK_CELL_PREFIX = $(patsubst ihp-%,%,$(PDK))
@@ -55,9 +57,7 @@ VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_io/verilog/$(PDK_CELL_PREF
 # Newer PDK versions ship the UDP (user-defined primitive) models in a separate file
 VERILOG_SOURCES += $(wildcard $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_udp.v)
 VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL_PREFIX)_stdcell.v
-# SRAM macro model
-VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_1P_256x64_c2_bm_bist.v
-VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_sram/verilog/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+VERILOG_SOURCES += $(SRAM_MODEL)
 
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v

@@ -12,7 +12,7 @@
 #   make harden    local Tiny Tapeout harden (needs tt-support-tools + Docker)
 
 TOP      := tt_um_supreetgulavani_reflex
-SRC      := $(wildcard src/*.sv)
+SRC      := $(wildcard src/*.sv) src/sram_bb.v
 PROGRAMS := $(wildcard programs/*.rfx)
 PY       ?= python3
 

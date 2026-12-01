@@ -18,11 +18,41 @@ module reflex_mem (
     output logic [63:0] dout
 );
 
-// default build : behavioral memory (sim, formal, yosys area checks)
-// REFLEX_USE_IHP_SRAM to instantiate the IHP macro
-// RM_IHPSG13_1P_256x64_c2_bm_bist for hardening
+// Which memory is built:
+//   FORMAL            "any 64-bit word on every read", for the proofs
+//   REFLEX_BEHAV_MEM  behavioural flop memory (make sim MEM=behav), faster
+//                     simulation, same read/write behaviour as the macro
+//   neither           the IHP macro RM_IHPSG13_1P_256x64_c2_bm_bist. This is
+//                     the default so that the harden, which defines nothing,
+//                     always gets the macro and never 16k flip-flops.
+//                     src/sram_bb.v declares it for synthesis and lint;
+//                     test/sram_model has IHP's model for simulation.
 
-`ifdef REFLEX_USE_IHP_SRAM
+`ifdef FORMAL
+
+  // Proofs must hold for every possible program, so the memory is replaced
+  // by "any 64-bit word on every read". Whatever is proven here is proven
+  // for all rule memory contents at once.
+  (* anyseq *) logic [63:0] f_any_word;
+  always_ff @(posedge clk) begin
+    if (ren && !wen) dout <= f_any_word;
+  end
+  logic _unused;
+  assign _unused = &{1'b0, addr, din};
+
+`elsif REFLEX_BEHAV_MEM
+
+  logic [63:0] mem[0:255];
+
+  always_ff @(posedge clk) begin
+    if (wen) begin
+      mem[addr] <= din;
+    end else if (ren) begin
+      dout <= mem[addr];
+    end
+  end
+
+`else
 
 RM_IHPSG13_1P_256x64_c2_bm_bist u_sram (
 	.A_CLK      (clk),
@@ -43,30 +73,6 @@ RM_IHPSG13_1P_256x64_c2_bm_bist u_sram (
 	.A_BIST_DIN (64'd0),
 	.A_BIST_BM  (64'd0)
 );
-
-`elsif FORMAL
-
-  // Proofs must hold for every possible program, so the memory is replaced
-  // by "any 64-bit word on every read". Whatever is proven here is proven
-  // for all rule memory contents at once.
-  (* anyseq *) logic [63:0] f_any_word;
-  always_ff @(posedge clk) begin
-    if (ren && !wen) dout <= f_any_word;
-  end
-  logic _unused;
-  assign _unused = &{1'b0, addr, din};
-
-`else
-
-  logic [63:0] mem[0:255];
-
-  always_ff @(posedge clk) begin
-    if (wen) begin
-      mem[addr] <= din;
-    end else if (ren) begin
-      dout <= mem[addr];
-    end
-  end
 
 `endif
 
