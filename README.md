@@ -47,7 +47,7 @@ The GitHub action will automatically build the ASIC files using [LibreLane](http
     make lint
     make compiler        # compiler + reference model tests
     make prog            # compile programs/*.rfx into build/ (hex, bin, pdl, listing)
-    make sim             # full RTL suite, about 3 minutes
+    make sim             # full RTL suite
     make synth           # Yosys check and cell counts
     make formal          # SymbiYosys + Yices: the proofs
     make mutate          # deliberate bugs the proofs must catch
