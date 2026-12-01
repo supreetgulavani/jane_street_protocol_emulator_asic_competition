@@ -3,6 +3,13 @@
 
 # defaults
 SIM ?= icarus
+# Prefer the system Icarus. OSS CAD Suite's vvp is a wrapper that sets
+# PYTHONHOME to the suite's own Python, so cocotb running under any other
+# Python fails with "Failed to import encodings module". Override with
+# make ICARUS_BIN_DIR=/path/to/bin
+ifneq ($(wildcard /usr/bin/vvp),)
+ICARUS_BIN_DIR ?= /usr/bin
+endif
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(CURDIR)/../src
