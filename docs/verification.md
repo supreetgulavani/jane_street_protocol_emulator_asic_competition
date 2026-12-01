@@ -1,6 +1,6 @@
 # Verification
 
-State on 18 Nov 2026 (first RTL 16 Nov; formal and SRAM-model runs added 18 Nov). Every number below was produced by a run in
+State on 1 Dec 2026 (first RTL 16 Nov; formal and SRAM-model runs added 18 Nov; review defects fixed and everything re-run 1 Dec). Every number below was produced by a run in
 this repository; where something was not run, it says so.
 
 ## What was run
@@ -8,15 +8,15 @@ this repository; where something was not run, it says so.
 | Layer | Tool | Result |
 |---|---|---|
 | Lint | Verilator `-Wall` | clean |
-| Compiler + reference model | pytest | 33 of 33 pass |
-| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.0 + Icarus | 42 of 42 pass, 2.2 million clock cycles compared |
+| Compiler + reference model | pytest | 34 of 34 pass |
+| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus | 45 of 45 pass (1 Dec 2026, with the IHP SRAM macro model) |
 | Protocol tests vs independent bus models | own models in `test/models` | part of the 42 |
 | Timing checkers | `checkers/` | part of the 42 |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; plus 40 seeds × 20 000 cycles | pass; 89 194 rule firings, no mismatch (coverage weak, see below) |
 | Synthesis | Yosys 0.33 | no latches, 5 318 cells + SRAM macro (`docs/area.md`) |
 | Formal | SymbiYosys + Yices 2.8.0 | **proven** (k-induction, depth 6), non-vacuity confirmed; 8 of 8 deliberate bugs caught, each with a failing trace from reset, and both controls pass |
 | Gate-level simulation | | **not run**: no hardened netlist yet |
-| RTL with the real IHP SRAM model | `RM_IHPSG13_1P_256x64_c2_bm_bist` Verilog model, now the default for `make sim` | 42 of 42 pass on the 18 Nov tree; not yet re-run as the default |
+| RTL with the real IHP SRAM model | `RM_IHPSG13_1P_256x64_c2_bm_bist` Verilog model, the default for `make sim` (`MEM=behav` for the flop memory) | 45 of 45 pass with either memory |
 | Tiny Tapeout GDS / precheck | | **not run** (`docs/hardening.md`) |
 | FPGA / real devices | | not done |
 | Coverage numbers | | not measured |
@@ -51,6 +51,14 @@ Engine claims, measured (`test_core`):
 - an edge arriving 1..6 cycles after a state change is served in 10..5
   cycles, 7 or more cycles after: 4 (the table in `docs/architecture.md`);
 - two edges inside one fetch window raise OVERRUN;
+- rules that match in the same cycle are all served, lowest index first,
+  with no error (`priority_lowest_index_first_none_lost`);
+- a program paused while waiting on a timer, or stepped through timed rules,
+  carries on when resumed (`pause_freezes_time`);
+- two periodic rules in one state drift with `timer =` and stay within 2
+  cycles over 20 000 cycles with `timer +=`
+  (`deadline_relative_timers_do_not_drift`); a missed `+=` deadline raises
+  OVERRUN (`missed_deadline_is_reported`);
 - raw rule words that try to drive an open-drain channel high never do.
 
 ## Formal
@@ -133,6 +141,27 @@ weaker news than it sounds: the RTL and the reference model were written by the 
 author from the same document on the same day (`docs/ai_tools.md`), so
 lockstep agreement was likely. The protocol models and checkers are the
 independent evidence; gate-level simulation and real devices are still to come.
+
+## Defects from the 25 Nov review
+
+An outside review of the 18 Nov tree found twelve defects. Six of them
+(1, 3, 4, 7, 10, 11) behave the same in the reference model, so the lockstep
+comparison could not see them; each fix below came with a test that does.
+
+| # | Defect | State |
+|---|---|---|
+| 1 | When two rules matched in one cycle, the loser's event was deleted with no flag | fixed (events kept and served next); `priority_lowest_index_first_none_lost` |
+| 2 | The compiler accepts a deadline the chip misses when a sibling rule matches at the same time | **open**: half fixed by 1; the deadline check must count sibling rules |
+| 3 | A lost edge could go unreported | fixed: OVERRUN in every phase |
+| 4 | A host rule read or write during a fetch hung the running program | fixed: the host access waits for the fetch (at most 4 cycles) |
+| 5 | The I2C target ignored START in 7 of 12 states | fixed in `programs/i2c_target.rfx` |
+| 6 | PULSEWIRE ignored an abort during its reply | fixed in `programs/pulsewire.rfx` |
+| 7 | Inputs have no glitch filter: one 20 ns spike counts as an I2C clock | **open** |
+| 8 | `make mutate` crashed, and the score was overstated ("9 of 9") | fixed: 8 of 8 with traces from reset |
+| 9 | The harden config could not work (SRAM paths, power) | fixed in `src/config.json`; first harden with it pending |
+| 10 | Pausing a program that waits on a timer hung it on resume | fixed: timers freeze while paused; `pause_freezes_time` |
+| 11 | Periodic timers drifted | fixed with `timer +=`; `deadline_relative_timers_do_not_drift` |
+| 12 | SPI speeds hold only in short bursts (host link and FIFOs) | **open** |
 
 ## Next, in order
 

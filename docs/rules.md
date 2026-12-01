@@ -81,7 +81,8 @@ name the same channel, action 2 wins.
 | 5 | A ← meas × 2 (saturating) | 8 | B ← meas × 2 |
 | 9 | capture | 12 | stop A |
 | 10 | capture, A ← constant | 13 | stop B |
-| 11 | capture, B ← constant | | |
+| 11 | capture, B ← constant | 14 | A += constant, from the last deadline |
+| | | 15 | B += constant, from the last deadline |
 
 ## A worked example
 

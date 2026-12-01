@@ -74,11 +74,20 @@ change. Measured (`test_core.fetch_window_holds_events`):
 |---|---|---|---|---|---|---|---|
 | Reaction, cycles | 10 | 9 | 8 | 7 | 6 | 5 | 4 |
 
-**An event is shown to the matcher in exactly one armed cycle.** If no rule
-of the current state listens for it in that cycle, it is dropped: that is how
-a state ignores what it does not care about. If the *same* event occurs twice
-inside one busy window, the second cannot be represented; the engine sets the
-OVERRUN error flag instead of losing it silently.
+**Events are served, not dropped, when rules compete.** In the first armed
+cycle every rule of the current state is checked against the held and the
+new events. If several match, the lowest-numbered one fires and the events
+of the others stay held: they are served in the following armed cycles,
+lowest index first, with no error. An event that no rule of the current
+state listens for is dropped: that is how a state ignores what it does not
+care about. A held event also survives a state change, so the next state
+sees it if it listens for it (a decision recorded in the review; nothing
+checks yet that every program wants this).
+
+If the *same* event occurs again while it is still held, the second cannot be
+represented; the engine sets the OVERRUN error flag in any phase instead of
+losing it silently. While the program is paused (CTRL.run cleared), held
+events stay held, and the timers stand still (section 5).
 
 The compiler knows these three numbers (4, 1, 6) and uses them to check every
 `deadline` in a program. See `docs/compiler.md`.
@@ -111,9 +120,22 @@ The compiler knows these three numbers (4, 1, 6) and uses them to check every
 
 - Two 16-bit down-counters, A and B. Load sources: a constant from the
   16 × 16-bit constant table, or the measured interval (×1, ÷2, ×2).
-- **Timer semantics are exact:** if a rule loads a timer with N, the rule
-  triggered by that timer runs exactly N cycles after it (N ≥ 2 inside a
-  state, N ≥ 7 across a state change). No hidden +1 or +2.
+- **`timer A = N`:** the rule triggered by that timer runs N cycles after
+  the rule that loaded it (N ≥ 2 inside a state, N ≥ 7 across a state
+  change), *if nothing delays it*. A lower-numbered rule of the same state
+  that matches in the same cycle goes first and delays it by 2 cycles. For a
+  one-shot timeout that does not matter; for a periodic rule the delays
+  add up, because each reload starts from when the rule actually ran.
+- **`timer A += N`** (deadline-relative, timer ops 14 and 15) reloads from
+  the previous deadline instead of from now: if the timer is still running
+  it adds N to what is left, if it expired k cycles ago it loads N − k. A
+  periodic rule then stays on its schedule however often it is delayed. If
+  the deadline is already missed by N or more, it loads 2 (fires as soon as
+  possible) and raises OVERRUN.
+- **Paused means paused:** while the program is stopped, both timers stand
+  still and do not expire, so a program waiting on a timer resumes where it
+  stopped. The free-running `now` counter keeps counting, so a capture
+  interval that spans a pause includes the paused time (a recorded decision).
 - Loading or stopping a timer discards its pending event.
 - **Capture:** a free-running 16-bit counter `now`; the `capture` action does
   `meas ← now − stamp; stamp ← now`. Two captures in two rules give the exact

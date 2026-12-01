@@ -53,7 +53,7 @@ and the error.
 | `shift <pin>\|0\|1\|data`, `sample <pin>\|data` | |
 | `load_tx`, `store_rx`, `xchg`, `load <const>`, `load_meas` | one per rule |
 | `cnt = <n>`, `cnt--` | |
-| `timer A\|B = <const>\|meas\|meas/2\|meas*2`, `stop A\|B`, `capture` | one timer per rule |
+| `timer A\|B = <const>\|meas\|meas/2\|meas*2`, `timer A\|B += <const>` (from the previous deadline: no drift), `stop A\|B`, `capture` | one timer per rule |
 | `event`, `error`, `halt` | flags |
 
 **Branch:** `| cnt==0 -> S`, `| cnt!=0 -> S`, `| sample==1 -> S`,
@@ -113,8 +113,13 @@ clock:
 
 What the check does not do: it trusts `gap` and `entry_gap` (they are
 assumptions about the other side, printed in the listing), and it does not
-bound rules triggered by levels or timers, whose timing is exact by
-construction.
+bound rules triggered by levels or timers. It also does not yet count the
+other rules of the same state: a lower-numbered rule that matches in the same
+cycle delays the answer by 2 cycles, and one that changes state can carry the
+event into a state that ignores it. So a deadline can be accepted that the
+chip misses when two events coincide (review defect 2, still open). Timer
+rules are not exact either when a sibling rule matches at the same time; use
+`timer A += N` for periodic rules so that such delays do not accumulate.
 
 ## Writing a new protocol
 
