@@ -60,11 +60,14 @@ def main():
             name, body = m.group(1), m.group(2)
             if name == "design" or "hierarchy" in name:
                 continue
-            cells = re.search(r"Number of cells:\s+(\d+)", body)
-            flops = sum(int(n) for t, n in re.findall(r"(\$_\S*DFF\S*_)\s+(\d+)", body))
-            sub = sum(int(n) for t, n in re.findall(r"^\s+(reflex_\w+|RM_\w+)\s+(\d+)",
-                                                    body, re.M))
-            c = int(cells.group(1)) - sub if cells else 0
+            # Generic gate counts, one per line. Older Yosys prints
+            # "  $_AND_   4", Yosys 0.5x+ prints "  4   $_AND_". Counting only
+            # $_..._ gates leaves out submodule instances and the SRAM macro
+            # in both formats.
+            gates = [(t, int(n)) for t, n in re.findall(r"^\s+(\$_\S+_)\s+(\d+)\s*$", body, re.M)]
+            gates += [(t, int(n)) for n, t in re.findall(r"^\s+(\d+)\s+(\$_\S+_)\s*$", body, re.M)]
+            c = sum(n for _, n in gates)
+            flops = sum(n for t, n in gates if "DFF" in t)
             total_c += c
             total_f += flops
             print(f"{name:<34} {c:6d}  {flops:6d}")
