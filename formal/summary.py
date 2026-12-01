@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Plain-language summary of `make formal`.
+
+sby prints "DONE (FAIL, rc=0)" for the non-vacuity task 'reach' because that
+task is SUPPOSED to fail (expect fail in reflex_latency.sby). This script reads
+both task logs and says what each result means, so nobody has to remember that.
+
+Exit code 0 only when the proof passed AND the non-vacuity check found its
+trace. Anything else is a real problem and exits 1.
+"""
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def result(task):
+    log = HERE / f"reflex_latency_{task}" / "logfile.txt"
+    if not log.exists():
+        return None, ""
+    text = log.read_text()
+    m = re.search(r"DONE \((\w+)", text)
+    step = re.search(r"failed assertion .* step (\d+)", text)
+    return (m.group(1) if m else None), (step.group(1) if step else "")
+
+
+prove, _ = result("prove")
+reach, step = result("reach")
+
+ok = True
+print()
+print("=" * 72)
+print("formal summary")
+print("-" * 72)
+
+if prove == "PASS":
+    print("  latency proof       PASS  4-cycle reaction and all lemmas proven for")
+    print("                            every rule program and every host")
+else:
+    ok = False
+    print(f"  latency proof       BAD   prove ended with {prove or 'no result'}: a property")
+    print("                            can be broken (see formal/reflex_latency_prove/)")
+
+if reach == "FAIL":
+    where = f" at step {step}" if step else ""
+    print(f"  non-vacuity check   OK    the trigger really happens{where}, so the proof")
+    print("                            above is not empty (sby shows this as")
+    print("                            'DONE (FAIL, rc=0)': that is the expected result)")
+elif reach == "PASS":
+    ok = False
+    print("  non-vacuity check   BAD   the trigger can never happen: the proof above")
+    print("                            is vacuous and proves nothing")
+else:
+    ok = False
+    print(f"  non-vacuity check   BAD   reach ended with {reach or 'no result'}")
+
+print("-" * 72)
+print("formal: ALL GOOD" if ok else "formal: PROBLEM, see above")
+print("=" * 72)
+sys.exit(0 if ok else 1)

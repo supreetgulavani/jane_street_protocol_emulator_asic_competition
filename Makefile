@@ -33,7 +33,8 @@ compiler:
 	cd compiler && $(PY) -m pytest -q test_c
 
 formal:
-	cd formal && sby -f reflex_latency.sby prove reach
+	-cd formal && sby -f reflex_latency.sby prove reach
+	cd formal && $(PY) summary.py
 
 mutate:
 	cd formal && $(PY) mutate.py

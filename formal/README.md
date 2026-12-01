@@ -3,7 +3,13 @@
     make formal          # SymbiYosys + Yosys + Yices (all in the OSS CAD Suite)
     make mutate          # check the proofs catch 8 known bugs, with a trace from reset
 
-`reflex_latency.sby` has two tasks.
+`make formal` ends with a summary (`formal/summary.py`) that says what each
+result means and prints `formal: ALL GOOD` or `formal: PROBLEM`. Read that,
+not sby's last line: sby reports the non-vacuity task as `DONE (FAIL, rc=0)`,
+which is its expected, correct result.
+
+`reflex_latency.sby` has two tasks that `make formal` runs (and a third,
+`bmc`, used only by `make mutate`).
 
 **prove** (k-induction, depth 6; passes in about 15 seconds with Yices). Everything is proven for *every* rule
 program and *every* host behaviour, because:
