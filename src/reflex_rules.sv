@@ -29,7 +29,8 @@ module reflex_rules (
     output logic        fire,
     output logic [1:0]  fire_idx,
     output logic [63:15] act,         // action part of the rule being executed
-    output logic [12:0] snap          // pin levels when it matched
+    output logic [12:0] snap,         // pin levels when it matched
+    output logic [28:0] keep          // events of rules that matched but lost priority
 
 	`ifdef FORMAL
 	,
@@ -40,6 +41,7 @@ module reflex_rules (
 
 logic [63:0] cache[0:3];
 logic [3:0]  hit;
+logic [28:0] ev[0:3];
 
 // Truth of every trigger source; one vector per event type
 /* 0 = never
@@ -58,6 +60,19 @@ assign v_rise = {3'b000, seen[12:0], 8'h00,
 assign v_fall = {3'b000, seen[25:13], 8'h00, 6'b000000, 1'b1, 1'b0};
 assign v_high = {3'b000, pin_sync, 8'h00, mtch, txne, 1'b0, cntz, ~run_b, ~run_a, 1'b1, 1'b0};
 assign v_low  = {3'b000, ~pin_sync, 8'h00, ~mtch, ~txne, 1'b0, ~cntz, run_b, run_a, 1'b1, 1'b0};
+
+// the latched event a rule's trigger consumes (bit layout of seen/pend)
+function automatic logic [28:0] ev_rise(input logic [4:0] s);
+	ev_rise = 29'd0;
+	if (s == 5'd2) ev_rise[26] = 1'b1;
+	if (s == 5'd3) ev_rise[27] = 1'b1;
+	if (s == 5'd5) ev_rise[28] = 1'b1;
+	if (s >= 5'd16 && s <= 5'd28) ev_rise[12:0] = 13'd1 << (s - 5'd16);
+endfunction
+function automatic logic [28:0] ev_fall(input logic [4:0] s);
+	ev_fall = 29'd0;
+	if (s >= 5'd16 && s <= 5'd28) ev_fall[25:13] = 13'd1 << (s - 5'd16);
+endfunction
 
 // qualifier levels: 0..12 = pins, 13 = cnt zero, 14 = match, 15 = tx not empty
 logic [15:0] qv;
@@ -104,6 +119,8 @@ for (r = 0; r < 4; r = r + 1) begin : g_rule
 	end
 
 	assign hit[r] = armed & t_src & t_qual & t_tmr;
+      // which latched event (if any) this rule's trigger consumes
+      assign ev[r] = (evt == 2'd0) ? ev_rise(src) : (evt == 2'd1) ? ev_fall(src) : 29'd0;
 
 	always_ff @(posedge clk) begin
 	if (!rst_n) begin
@@ -116,6 +133,13 @@ end
 endgenerate
 
 assign fire = |hit;
+
+// events of rules that matched this cycle but lost priority, minus the
+// winner's own event: they stay pending (reflex_io) and are served next
+assign keep = ((hit[0] && fire_idx != 2'd0 ? ev[0] : 29'd0)
+             | (hit[1] && fire_idx != 2'd1 ? ev[1] : 29'd0)
+             | (hit[2] && fire_idx != 2'd2 ? ev[2] : 29'd0)
+             | (hit[3] && fire_idx != 2'd3 ? ev[3] : 29'd0)) & ~ev[fire_idx];
 
 always_comb begin
 fire_idx = 2'd3;

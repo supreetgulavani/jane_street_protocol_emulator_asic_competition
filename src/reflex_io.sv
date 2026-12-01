@@ -22,6 +22,7 @@ module reflex_io (
     input   logic   [1:0]   tmr_evt,            // live timer expiry
     input   logic           go_evt,             // live host GO
     input   logic   [1:0]   tmr_clr,            // timer stopped/reloaded
+    input   logic   [28:0]  keep,               // matched but lost priority: serve later
 
     output  logic   [12:0]  pin_sync,          // synchronized pin level
     output  logic   [28:0]  seen,               // event visible to matcher
@@ -68,13 +69,20 @@ assign pin_sync = s2;
 assign live = {go_evt, tmr_evt, ~s2 & prev, s2 & ~prev};
 assign seen = live | pend;
 
-assign overrun = active & ~armed & (|(pend & live));
+// an event arriving while the same event is still pending is lost
+assign overrun = active & (|(pend & live));
 
 always_ff @(posedge clk) begin
     if(!rst_n) begin
         pend <= 29'd0;
-    end else if (init || !active || armed) begin
+    end else if (init) begin
         pend <= 29'd0;
+    end else if (!active) begin
+      pend <= pend;                 // paused: keep what was held
+    end else if (armed) begin
+        // the winning rule consumed its event; events of rules that also
+        // matched but lost priority stay pending and are served next
+        pend <= keep;
     end else begin
         pend <= (pend | live) &~{1'b0, tmr_clr, 26'd0};
     end

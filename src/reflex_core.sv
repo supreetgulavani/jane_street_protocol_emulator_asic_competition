@@ -60,6 +60,7 @@ logic        fire;
 logic [1:0]  fire_idx;
 logic [63:15] act;
 logic [12:0] snap;
+logic [28:0] keep;
 
 // io
 logic [12:0] pin_sync;
@@ -70,7 +71,7 @@ logic        overrun;
 logic [15:0] now, meas;
 logic [7:0]  cval_lo;
 logic [1:0]  tmr_evt, tmr_clr;
-logic        run_a, run_b;
+logic        run_a, run_b, tmr_late;
 
 // data
 logic        bit_pre, bit_post, bit_smp, alt;
@@ -112,9 +113,11 @@ assign err_rule = flags_en & a_f_error;
 assign halt_req = flags_en & a_f_halt;
 
 // ------------------------------------------------------ rule memory port
-assign mem_wen  = h_mem_wen;
+// the rule fetch owns the port; a host access that collides with it waits
+// in reflex_host (mem_busy) instead of stealing the port mid-fetch
+assign mem_wen  = h_mem_wen & ~fetch_ren;
 assign mem_ren  = h_mem_ren | fetch_ren;
-assign mem_addr = (h_mem_wen | h_mem_ren) ? h_mem_addr : fetch_addr;
+assign mem_addr = fetch_ren ? fetch_addr : h_mem_addr;
 
 reflex_mem u_mem(
 	.clk (clk),
@@ -136,7 +139,7 @@ assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
-						sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, f_host[191:159]};
+                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, f_host[191:159]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -162,6 +165,7 @@ reflex_host u_host (
 	.mem_addr     (h_mem_addr),
 	.mem_din      (h_mem_din),
 	.mem_dout     (mem_dout),
+      .mem_busy     (fetch_ren),
 	.const_we     (const_we),
 	.const_addr   (const_addr),
 	.const_wdata  (const_wdata),
@@ -180,7 +184,7 @@ reflex_host u_host (
 	.sr           (sr),
 	.now          (now),
 	.meas         (meas),
-	.err_set      ({err_rx_ovf, err_tx_unf, err_tx_ovf, overrun, err_rule}),
+      .err_set      ({err_rx_ovf, err_tx_unf, err_tx_ovf, overrun | tmr_late, err_rule}),
 	.evt_set      (evt_set),
 	.evt          (evt),
 	.err_any      (err_any)
@@ -221,7 +225,8 @@ reflex_rules u_rules (
 	.fire    (fire),
 	.fire_idx(fire_idx),
 	.act     (act),
-	.snap    (snap)
+      .snap    (snap),
+      .keep    (keep)
 `ifdef FORMAL
 	,
 	.f_cache0(f_cache0)
@@ -238,6 +243,7 @@ reflex_io u_io (
 	.tmr_evt     (tmr_evt),
 	.go_evt      (go_evt),
 	.tmr_clr     (tmr_clr),
+      .keep        (keep),
 	.pin_sync       (pin_sync),
 	.seen        (seen),
 	.overrun     (overrun),
@@ -260,6 +266,8 @@ reflex_timer u_timer (
 	.clk        (clk),
 	.rst_n      (rst_n),
 	.init       (init),
+      .en_a       (active),
+      .en_b       (active),
 	.exec       (exec),
 	.tmr_op     (a_tmr_op),
 	.const_idx  (a_const_idx),
@@ -272,6 +280,7 @@ reflex_timer u_timer (
 	.tmr_clr    (tmr_clr),
 	.run_a      (run_a),
 	.run_b      (run_b),
+      .tmr_late   (tmr_late),
 	.now        (now),
 	.meas       (meas)
 );

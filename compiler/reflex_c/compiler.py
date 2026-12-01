@@ -464,6 +464,8 @@ class _Compiler:
         t, (kind, src) = ("A", a) if a else ("B", b)
         if kind == "stop":
             return I.T_STOP_A if t == "A" else I.T_STOP_B
+        if kind == "add":
+            return I.T_A_ADD if t == "A" else I.T_B_ADD
         if kind == "const":
             return I.T_A_CONST if t == "A" else I.T_B_CONST
         return (I.T_A_MEAS if t == "A" else I.T_B_MEAS) + mk[src]
@@ -646,6 +648,14 @@ class _Compiler:
                 v = use_const(tok, "cnt")
                 if not 1 <= v <= 0xFF:
                     self.err(f"cnt value {tok} must be 1..255")
+            return
+        if m := re.fullmatch(r"timer\s+([AB])\s*\+=\s*(.+)", a):
+            t, src = m.group(1), m.group(2).replace(" ", "")
+            if t in tmr:
+                self.err(f"timer {t} is set twice in one rule")
+            use_const(m.group(2).strip(), f"timer {t}", timer=True)
+            tmr[t] = ("add", src)
+            r.timer_load = t
             return
         if m := re.fullmatch(r"timer\s+([AB])\s*=\s*(.+)", a):
             t, src = m.group(1), m.group(2).replace(" ", "")

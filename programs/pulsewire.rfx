@@ -32,21 +32,29 @@ state RX:
   on d rise: shift 1; cnt--; timer B = meas*2 -> RX | cnt==0 -> TURN
   on f rise: -> IDLE
 state TURN:
+  on f rise: release d -> IDLE
   on always: store_rx; event -> PICK
 state PICK:
+  on f rise: release d -> IDLE
   on always if tx_ready: load_tx; cnt = 8 -> SEL
   on always: cnt = 8 -> SEL
 state SEL:                      # choose the pulse width of the next reply bit
+  on f rise: release d -> IDLE
   on always: sample data -> F0 | sample==1 -> F1
 state F0:                       # falling edge of a reply bit, one measured period after the last
+  on f rise: release d -> IDLE
   on timer B: drive d 0; timer B = meas -> W0
 state F1:
+  on f rise: release d -> IDLE
   on timer B: drive d 0; timer B = meas -> W1
 state W0:
+  on f rise: release d -> IDLE
   on always: timer A = T_ZERO -> REL
 state W1:
+  on f rise: release d -> IDLE
   on always: timer A = T_ONE -> REL
 state REL:
+  on f rise: release d -> IDLE
   on timer A: release d; shift 0; cnt-- -> SEL | cnt==0 -> END
 state END:
   on f rise: -> IDLE

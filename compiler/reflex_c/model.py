@@ -33,6 +33,8 @@ class Model:
         self.tdo_sr = 0
         self.go_q = 0
         self.rb_q = 0
+        self.wpend = self.rpend = 0
+        self.paddr = 0
         # CSRs
         self.run = 0
         self.rule_addr = 0
@@ -69,6 +71,7 @@ class Model:
         self.tB = 0
         self.runA = 0
         self.runB = 0
+        self.lateA = self.lateB = 255
         self.now = 0
         self.stamp = 0
         self.meas = 0
@@ -177,19 +180,27 @@ class Model:
         n_mem_dout = s.mem_dout
         n_rb_q = 0
         mem_write = None
-        if w(I.CSR_RULE_HI):
-            mem_write = (s.rule_addr, (wdata << 32) | s.rule_lo)
-        elif w(I.CSR_RULE_ADDR) and (wdata >> 31) & 1:
-            n_mem_dout = s.mem[wdata & 0xFF]
-            n_rb_q = 1
-        elif s.phase == I.PH_FETCH and s.fcnt <= 3:
+        want_w = bool(w(I.CSR_RULE_HI))
+        want_r = bool(w(I.CSR_RULE_ADDR) and (wdata >> 31) & 1)
+        busy = s.phase == I.PH_FETCH and s.fcnt <= 3
+        haddr = s.paddr if (s.wpend or s.rpend) else (s.rule_addr if want_w else wdata & 0xFF)
+        n_wpend = 1 if (want_w or s.wpend) and busy else 0
+        n_rpend = 1 if (want_r or s.rpend) and busy else 0
+        n_paddr = s.rule_addr if want_w else (wdata & 0xFF if want_r else s.paddr)
+        if busy:
             n_mem_dout = s.mem[(s.state << 2) | (s.fcnt & 3)]
+        elif want_w or s.wpend:
+            mem_write = (haddr, (wdata << 32) | s.rule_lo)
+        elif want_r or s.rpend:
+            n_mem_dout = s.mem[haddr]
+            n_rb_q = 1
 
         # engine: events and match
         rise = s.s2 & ~s.prev & 0x1FFF
         fall = ~s.s2 & s.prev & 0x1FFF
-        evA = 1 if (s.runA and s.tA <= 2) else 0
-        evB = 1 if (s.runB and s.tB <= 2) else 0
+        active = bool((s.run or s.stepping) and s.phase != I.PH_IDLE)
+        evA = 1 if (active and s.runA and s.tA <= 2) else 0
+        evB = 1 if (active and s.runB and s.tB <= 2) else 0
         live = rise | (fall << 13) | (evA << 26) | (evB << 27) | (s.go_q << 28)
         seen = live | s.pend
         active = bool((s.run or s.stepping) and s.phase != I.PH_IDLE)
@@ -200,14 +211,15 @@ class Model:
         txne = 1 if s.tx else 0
         qv = s.s2 | (cntz << 13) | (mtch << 14) | (txne << 15)
 
-        fire = False
-        sel_rule = 0
-        if armed:
-            for i in range(4):
-                if s._match(s.cache[i], seen, qv, cntz, mtch, txne):
-                    fire = True
-                    sel_rule = i
-                    break
+        hits = [i for i in range(4)
+                if armed and s._match(s.cache[i], seen, qv, cntz, mtch, txne)]
+        fire = bool(hits)
+        sel_rule = hits[0] if hits else 0
+        keep = 0
+        for i in hits[1:]:
+            keep |= s._event(s.cache[i])
+        if hits:
+            keep &= ~s._event(s.cache[sel_rule])
         s.fired = (s.state, sel_rule) if fire else None
 
         # defaults for next values
@@ -356,6 +368,22 @@ class Model:
                 loadB = s.meas >> 1
             elif t == I.T_B_MEAS_DBL:
                 loadB = dbl
+            elif t in (I.T_A_ADD, I.T_B_ADD):
+                isA = t == I.T_A_ADD
+                run, cnt, late = ((s.runA, s.tA, s.lateA) if isA else (s.runB, s.tB, s.lateB))
+                if run:
+                    v = (cnt - 1 + cval) & M16
+                elif late == 255:
+                    v = cval
+                elif cval <= late + 1:
+                    v = 2
+                    n_err |= I.ERR_OVERRUN
+                else:
+                    v = (cval - late) & M16
+                if isA:
+                    loadA = v
+                else:
+                    loadB = v
             elif t == I.T_STOP_A:
                 stopA = True
             elif t == I.T_STOP_B:
@@ -372,12 +400,14 @@ class Model:
                 n_phase = I.PH_READY
 
         # sticky event latches
-        if not active or armed:
-            n_pend = 0
+        if active and (s.pend & live):
+            n_err |= I.ERR_OVERRUN
+        if not active:
+            n_pend = s.pend
+        elif armed:
+            n_pend = keep
         else:
             n_pend = s.pend | live
-            if s.pend & live:
-                n_err |= I.ERR_OVERRUN
         if loadA is not None or stopA:
             n_pend &= ~(1 << 26)
         if loadB is not None or stopB:
@@ -385,11 +415,15 @@ class Model:
 
         # timers
         n_tA, n_runA, n_tB, n_runB = s.tA, s.runA, s.tB, s.runB
+        n_lateA, n_lateB = s.lateA, s.lateB
+        if active:
+            n_lateA = 0 if (s.runA and s.tA <= 2) else min(255, s.lateA + 1)
+            n_lateB = 0 if (s.runB and s.tB <= 2) else min(255, s.lateB + 1)
         if loadA is not None:
             n_tA, n_runA = loadA, 1
         elif stopA:
             n_runA = 0
-        elif s.runA:
+        elif s.runA and active:
             if s.tA <= 2:
                 n_runA = 0
             else:
@@ -398,7 +432,7 @@ class Model:
             n_tB, n_runB = loadB, 1
         elif stopB:
             n_runB = 0
-        elif s.runB:
+        elif s.runB and active:
             if s.tB <= 2:
                 n_runB = 0
             else:
@@ -469,6 +503,7 @@ class Model:
             n_val, n_oe = s.init_val, s.init_oe
             n_pend = 0
             n_runA = n_runB = 0
+            n_lateA = n_lateB = 255
             n_cnt = n_sr = 0
             n_stepping = 1 if step_p else 0
 
@@ -484,16 +519,32 @@ class Model:
         s.const_addr = n_const_addr
         s.err, s.evt = n_err, n_evt
         s.mem_dout = n_mem_dout
+        s.wpend, s.rpend, s.paddr = n_wpend, n_rpend, n_paddr
         s.prev, s.s2, s.s1 = s.s2, s.s1, pins_in
         s.pend = n_pend
         s.out_val, s.out_oe = n_val, n_oe & 0xFF
         s.state, s.phase, s.fcnt = n_state, n_phase, n_fcnt & 7
         s.cache, s.act, s.snap = n_cache, n_act, n_snap
         s.tA, s.runA, s.tB, s.runB = n_tA, n_runA, n_tB, n_runB
+        s.lateA, s.lateB = n_lateA, n_lateB
         s.now = (s.now + 1) & M16
         s.stamp, s.meas = n_stamp, n_meas
         s.sr, s.cnt = n_sr, n_cnt
         s.tx, s.rx = n_tx, n_rx
+
+    # event a rule consumes
+    def _event(self, word):
+        src, evt = word & 0x1F, (word >> 5) & 3
+        if evt == 0:
+            if src in (I.SRC_TMRA, I.SRC_TMRB):
+                return 1 << (26 + src - I.SRC_TMRA)
+            if src == I.SRC_GO:
+                return 1 << 28
+            if I.SRC_PIN0 <= src < I.SRC_PIN0 + I.N_PINS:
+                return 1 << (src - I.SRC_PIN0)
+        elif evt == 1 and I.SRC_PIN0 <= src < I.SRC_PIN0 + I.N_PINS:
+            return 1 << (13 + src - I.SRC_PIN0)
+        return 0
 
     # rule match
     def _match(self, word, seen, qv, cntz, mtch, txne):

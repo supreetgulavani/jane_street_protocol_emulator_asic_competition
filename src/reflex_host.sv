@@ -40,6 +40,7 @@ module reflex_host (
     output logic [7:0]  mem_addr,
     output logic [63:0] mem_din,
     input  logic [63:0] mem_dout,
+    input  logic        mem_busy,     // the rule fetch owns the port this cycle
 
     // constant table, host side
     output logic        const_we,
@@ -152,9 +153,28 @@ assign step   = wr_ctrl & wdata[2];
 assign srst   = wr_ctrl & wdata[4];
 assign go_evt = go_q;
 
-assign mem_wen  = csr_we & (waddr == CSR_RULE_HI);
-assign mem_ren  = csr_we & (waddr == CSR_RULE_ADDR) & wdata[31];
-assign mem_addr = mem_wen ? rule_addr : wdata[7:0];
+// a host access that collides with a rule fetch waits (at most 4 cycles).
+// wdata stays valid meanwhile: TCK is at most clk/8, so the shift register
+// does not move for at least 8 cycles after a frame completes.
+logic       want_w, want_r, wpend, rpend;
+logic [7:0] paddr;
+assign want_w   = csr_we & (waddr == CSR_RULE_HI);
+assign want_r   = csr_we & (waddr == CSR_RULE_ADDR) & wdata[31];
+assign mem_wen  = (want_w | wpend) & ~mem_busy;
+assign mem_ren  = (want_r | rpend) & ~mem_busy;
+assign mem_addr = (wpend | rpend) ? paddr : want_w ? rule_addr : wdata[7:0];
+always_ff @(posedge clk) begin
+	if (!rst_n) begin
+		wpend <= 1'b0;
+		rpend <= 1'b0;
+		paddr <= 8'd0;
+	end else begin
+		wpend <= (want_w | wpend) & mem_busy;
+		rpend <= (want_r | rpend) & mem_busy;
+		if (want_w) paddr <= rule_addr;
+		else if (want_r) paddr <= wdata[7:0];
+	end
+end
 assign mem_din  = {wdata, rule_lo};
 
 assign const_we    = csr_we & (waddr == CSR_CONST_DATA);

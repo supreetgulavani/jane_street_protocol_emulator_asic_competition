@@ -164,3 +164,13 @@ def test_bad_programs_are_refused(name, pattern):
     with pytest.raises(CompileError) as e:
         compile_file(PROGRAMS / "bad" / name)
     assert re.search(pattern, str(e.value)), str(e.value)
+
+
+def test_deadline_relative_timer_encodes():
+    src = ("clock 50MHz\npin y = out[0] idle 0\n"
+           "state S:\n  on timer A: toggle y; timer A += 100cycles\n"
+           "  on timer B: toggle y; timer B += 7cycles\n")
+    img = compile_text(src)
+    assert I.unpack(img.words[0])["tmr_op"] == I.T_A_ADD
+    assert I.unpack(img.words[1])["tmr_op"] == I.T_B_ADD
+    assert img.consts == [100, 7]

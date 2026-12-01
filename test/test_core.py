@@ -147,7 +147,9 @@ async def lost_event_is_reported(dut):
 
 
 @cocotb.test()
-async def priority_lowest_index_wins(dut):
+async def priority_lowest_index_first_none_lost(dut):
+    """Rules that match in the same cycle are served lowest index first; the
+    others are kept and served next. Nothing is lost and no error is raised."""
     src = """
 clock 50MHz
 pin a = in[0]
@@ -168,18 +170,22 @@ state S:
     await b.start()
     await b.load(compile_text(src))
     await b.cycles_wait(20)
-    exp = 0
+    prev = 0
     for mask in range(1, 16):
         b.ui = (b.ui & 0x07) | (mask << 3)       # the chosen inputs rise together
         dut.ui_raw.value = b.ui
-        await b.cycles_wait(8)
-        winner = (mask & -mask).bit_length() - 1
-        exp ^= 1 << winner
-        got = (int(dut.uo_out.value) >> 3) & 0xF
-        assert got == exp, f"inputs {mask:04b}: outputs {got:04b}, expected {exp:04b}"
+        order = []
+        for _ in range(20):
+            await RisingEdge(dut.clk)
+            cur = (int(dut.uo_out.value) >> 3) & 0xF
+            order += [k for k in range(4) if ((cur ^ prev) >> k) & 1]
+            prev = cur
+        expect = [k for k in range(4) if (mask >> k) & 1]
+        assert order == expect, f"inputs {mask:04b}: served {order}, expected {expect}"
         b.ui &= 0x07
         dut.ui_raw.value = b.ui
         await b.cycles_wait(8)
+    assert b.error == 0
 
 
 @cocotb.test()
@@ -273,3 +279,124 @@ state B:
         st = await b.status()
         assert st["state"] == k % 2 and b.out(0) == k % 2, (k, st)
         assert st["run"] == 0
+
+
+@cocotb.test()
+async def pause_freezes_time(dut):
+    """Stop a program while its rule waits on a timer, wait longer than the
+    timer, resume: it carries on. Same for a rule that halts, and for single
+    steps through a timed program."""
+    src = """
+clock 50MHz
+pin y = out[0] idle 0
+const T = 40cycles
+state A:
+  on always: toggle y; timer A = T -> B
+state B:
+  on timer A: timer A = T -> C
+state C:
+  on timer A: toggle y; timer A = T -> B
+"""
+    b = Bench(dut)
+    await b.start()
+    await b.load(compile_text(src))
+
+    async def edges(n):
+        c, q = 0, b.out(0)
+        for _ in range(n):
+            await RisingEdge(dut.clk)
+            v = b.out(0)
+            c += v != q
+            q = v
+        return c
+
+    assert 11 <= await edges(1000) <= 14
+    await b.csr_write(I.CSR_CTRL, 0)                       # pause
+    assert await edges(500) <= 1
+    await b.csr_write(I.CSR_CTRL, I.CTRL_RUN)              # resume, no init
+    assert 11 <= await edges(1000) <= 14, "program hung after a pause"
+    await b.csr_write(I.CSR_CTRL, 0)
+    states = []
+    for _ in range(6):                                     # step through timed rules
+        await b.csr_write(I.CSR_CTRL, I.CTRL_STEP)
+        await b.cycles_wait(100)
+        states.append((await b.status())["state"])
+    assert set(states) == {1, 2}, f"single step stuck: {states}"
+    halted = src.replace("on timer A: toggle y; timer A = T -> B", "on timer A: toggle y; halt; timer A = T -> B")
+    await b.load(compile_text(halted))
+    await b.cycles_wait(400)
+    assert (await b.status())["run"] == 0
+    y = b.out(0)
+    await b.csr_write(I.CSR_CTRL, I.CTRL_RUN)
+    await b.cycles_wait(400)
+    assert b.out(0) != y, "program hung after its own halt"
+    assert b.error == 0
+
+
+@cocotb.test()
+async def deadline_relative_timers_do_not_drift(dut):
+    """Two periodic rules in one state. With 'timer = N' each preemption moves
+    the schedule for good; with 'timer += N' the error never accumulates."""
+    src = """
+clock 50MHz
+pin g  = in[0]
+pin y0 = out[0] idle 0
+pin y1 = out[1] idle 0
+state W:
+  on g rise: timer B = 100cycles -> W2
+state W2:
+  on always: timer A = 37cycles -> S
+state S:
+  on timer A: toggle y0; timer A OP 37cycles
+  on timer B: toggle y1; timer B OP 100cycles
+"""
+    worst = {}
+    for op in ("=", "+="):
+        b = Bench(dut)
+        await b.start()
+        await b.load(compile_text(src.replace("OP", op)))
+        await b.cycles_wait(20)
+        b.set_in(0, 1)
+        e = ([], [])
+        q = [0, 0]
+        for t in range(20000):
+            await RisingEdge(dut.clk)
+            for k in (0, 1):
+                v = b.out(k)
+                if v != q[k]:
+                    e[k].append(t)
+                q[k] = v
+        worst[op] = max(abs((x - e[k][0]) - per * i)
+                        for k, per in ((0, 37), (1, 100)) for i, x in enumerate(e[k]))
+        assert b.error == 0
+    assert worst["="] >= 10, "the test no longer provokes drift"
+    assert worst["+="] <= 2, f"'+=' drifted by {worst['+=']} cycles"
+    dut._log.info(f"worst schedule error in 20000 cycles: '=' {worst['=']}, '+=' {worst['+=']}")
+
+
+@cocotb.test()
+async def missed_deadline_is_reported(dut):
+    """A '+=' reload whose deadline has already passed raises OVERRUN."""
+    src = """
+clock 50MHz
+pin g = in[0]
+pin y = out[0] idle 0
+const SHORT = 5cycles
+const LONG = 60cycles
+state W:
+  on g rise: timer A = LONG -> S
+state S:
+  on g fall: timer A += SHORT -> T
+state T:
+  on timer A: toggle y -> T
+"""
+    b = Bench(dut)
+    await b.start()
+    await b.load(compile_text(src.replace("const SHORT = 5cycles", "const SHORT = 8cycles")))
+    await b.cycles_wait(20)
+    b.set_in(0, 1)
+    await b.cycles_wait(140)            # the timer expired about 80 cycles ago
+    b.set_in(0, 0)
+    await b.cycles_wait(40)
+    assert b.error == 1 and (await b.errors()) == I.ERR_OVERRUN
+
