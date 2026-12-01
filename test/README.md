@@ -51,7 +51,7 @@ surfer tb.fst
     make COCOTB_TEST_MODULES=test_i2c      # one module
     make COCOTB_TEST_MODULES=test_random REFLEX_SEEDS=40 REFLEX_RANDOM_CYCLES=20000
     make GATES=yes                         # gate level: needs gate_level_netlist.v and PDK_ROOT
-    make SRAM=ihp PDK_ROOT=...             # RTL with the real IHP SRAM macro model
+    make MEM=behav                         # RTL with the flop memory instead of the IHP SRAM macro model (faster)
     REFLEX_LOCKSTEP=0 make                 # without the reference-model comparison
 
 | File | What it tests |

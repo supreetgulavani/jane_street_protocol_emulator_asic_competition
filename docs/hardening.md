@@ -8,16 +8,25 @@ first thing to do next, and the place the plan expects trouble.
 ## What is ready
 
 - `info.yaml`: 8x4 tiles, 50 MHz, all sources listed, pinout filled in.
-- `src/reflex_mem.sv` instantiates `RM_IHPSG13_1P_256x64_c2_bm_bist` when
-  `REFLEX_USE_IHP_SRAM` is defined. Port list checked against the macro's
-  Verilog model in IHP-Open-PDK; `A_DLY` tied high as the model demands;
-  BIST port tied off.
-- `src/config.json` has a draft macro block (define, `MACROS`,
-  `PDN_MACRO_CONNECTIONS`), clearly marked untested.
-- The RTL suite can run against the real macro model:
-  `make -C test SRAM=ihp PDK_ROOT=...`: 42 of 42 pass with the macro's
-  Verilog model (18 Nov). That checks the port hookup and read timing, not
-  the physical integration.
+- `src/reflex_mem.sv` instantiates `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance
+  `u_core.u_mem.u_sram`) by default. Only `FORMAL` (any word on every read)
+  and `REFLEX_BEHAV_MEM` (flop memory, `make sim MEM=behav`) select anything
+  else, so a harden, which defines nothing, always gets the macro. `A_DLY` is
+  tied high as the model demands; the BIST port is tied off.
+- `src/sram_bb.v` declares the macro as a black box for synthesis and lint.
+- `src/config.json` places the macro and powers it, following
+  [TinyTapeout/ttihp-cmos5l-sram-example](https://github.com/TinyTapeout/ttihp-cmos5l-sram-example):
+  macro views for the typical, fast and slow corners, location `[3.36, 3.78]`
+  flipped (`FS`) so its pins face the logic, PDN stripes matched to its
+  Metal4 power columns (`FP_PDN_VPITCH` 44.96, `VWIDTH` 2.1, `VSPACING` 3.52,
+  `VOFFSET` 6.15), and the `Project.ExtendPowerStripes` step.
+- `librelane_plugin_sram_pdn.py`, `odb_stripes.py` (repo root) and
+  `src/pdn_cfg.tcl` come from that example unchanged (Apache-2.0; the
+  stripe step is based on Ken Pettit's
+  [ihp-um-janestreet-prism](https://github.com/kdp1965/ihp-um-janestreet-prism)).
+- The RTL suite runs against IHP's macro model by default (`test/sram_model`,
+  copied from IHP-Open-PDK), and so does the gate-level suite. Not yet run
+  with the macro as the default; the 18 Nov tree passed 42 of 42 with it.
 
 ## Pre-layout numbers (Yosys, `make synth`)
 
@@ -28,17 +37,15 @@ a 20 ns period. Area and timing are not where the risk is.
 
 ## First harden: what to check
 
-1. **Macro files.** Confirm the paths in `config.json` exist in the PDK
-   version the `ttihp27a` action installs, for `ihp-sg13cmos5l`
-   (`sg13cmos5l_sram` is a link to `sg13g2_sram` in the PDK repo).
-2. **Macro location.** `[400, 60]` is a guess. The macro is 784.48 × 118.78 µm;
-   the 8x4 area is about 1.7 × 0.65 mm. Keep it off the pin edge and leave
-   routing channels on the pin side (64 data + 64 q + 8 address pins).
-3. **Power.** The macro's supply pins are `VDD!`, `VDDARRAY!` and `VSS!` on
-   Metal4. The template sets `FP_PDN_MULTILAYER: 0`. A project that already
-   hardens with an IHP SRAM in a Tiny Tapeout tile solved exactly this; the
-   plan names the ONE CPU entry, which ships a power-grid plugin and an SRAM
-   timing file. Read it before fighting the PDN, and credit what you reuse.
+1. **Macro powered.** The `*-project-extendpowerstripes` step log lists the
+   stripes it put on the macro; LVS must match; the IR drop report
+   (`runs/*/*-openroad-irdropreport/irdrop.rpt`) must say all shapes on VPWR
+   and VGND are connected.
+2. **Macro location.** `[3.36, 3.78]` `FS` puts the 784.48 × 118.78 µm macro
+   at the bottom left of the 1724.16 × 710.64 µm tile, pins facing up. Leave
+   routing room above its pin edge (64 data in, 64 data out, 8 address).
+3. **Hold.** Expect hold buffers on the macro inputs: the review measured
+   address hold up to 0.85 ns at the slow corner.
 4. **Linter.** `RUN_LINTER` is on with PDK models; the macro model has a
    `$stop` guarded by `ifndef SYNTHESIS`.
 5. **Timing.** Expect the first real critical paths at the SRAM: address

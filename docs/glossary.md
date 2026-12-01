@@ -240,7 +240,7 @@ Pin ops `P_*`: see Constants.
 | `din` | 64 | in | word to write | |
 | `dout` | 64 | out | read data, registered (valid the cycle after `ren`) | rules cache, host readback |
 | `mem` | 256 × 64 | logic | behavioural memory (default build) | |
-| `u_sram` | | instance | IHP `RM_IHPSG13_1P_256x64_c2_bm_bist` (with `REFLEX_USE_IHP_SRAM`) | |
+| `u_sram` | | instance | IHP `RM_IHPSG13_1P_256x64_c2_bm_bist`, the default memory (not with `FORMAL` or `REFLEX_BEHAV_MEM`) | |
 | `f_any_word` | 64 | formal | "any value" returned on each read in proofs | `FORMAL` build only |
 | `_unused` | 1 | | swallows `addr`, `din` in the formal build | lint |
 

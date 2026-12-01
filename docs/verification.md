@@ -16,7 +16,7 @@ this repository; where something was not run, it says so.
 | Synthesis | Yosys 0.33 | no latches, 5 318 cells + SRAM macro (`docs/area.md`) |
 | Formal | SymbiYosys + Yices 2.8.0 | **proven** (k-induction, depth 6), non-vacuity confirmed; 8 of 8 deliberate bugs caught, each with a failing trace from reset, and both controls pass |
 | Gate-level simulation | | **not run**: no hardened netlist yet |
-| RTL with the real IHP SRAM model | `RM_IHPSG13_1P_256x64_c2_bm_bist` Verilog model | 42 of 42 pass (`make -C test SRAM=ihp PDK_ROOT=...`) |
+| RTL with the real IHP SRAM model | `RM_IHPSG13_1P_256x64_c2_bm_bist` Verilog model, now the default for `make sim` | 42 of 42 pass on the 18 Nov tree; not yet re-run as the default |
 | Tiny Tapeout GDS / precheck | | **not run** (`docs/hardening.md`) |
 | FPGA / real devices | | not done |
 | Coverage numbers | | not measured |
