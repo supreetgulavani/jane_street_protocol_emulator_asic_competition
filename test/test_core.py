@@ -400,3 +400,64 @@ state T:
     await b.cycles_wait(40)
     assert b.error == 1 and (await b.errors()) == I.ERR_OVERRUN
 
+
+
+FILTERED = """
+clock 50MHz
+pin a = in[0] filter
+pin c = in[1]
+pin y = out[0] idle 0
+pin z = out[1] idle 0
+state S:
+  on a rise: drive y 1
+  on a fall: drive y 0
+  on c rise: drive z 1
+  on c fall: drive z 0
+"""
+
+
+@cocotb.test()
+async def glitch_filter_fixed_delay_and_spikes(dut):
+    """A filtered pin answers in exactly 4 + 4 = 8 clock edges, an unfiltered
+    one beside it still in 4. On the filtered pin, a spike of 1 to 3 cycles
+    (up to 60 ns at 50 MHz) is never seen; a pulse of 4 cycles is."""
+    b = Bench(dut)
+    await b.start()
+    await b.load(compile_text(FILTERED))
+    assert await b.csr_read(I.CSR_FILTER) == 1 << 8          # in[0] is pin index 8
+    await b.cycles_wait(20)
+    rnd = random.Random(11)
+    seen_f, seen_u = set(), set()
+    for i in range(20):
+        lvl = (i + 1) & 1
+        await b.cycles_wait(rnd.randint(10, 20))
+        seen_f.add(await edge_to_response(b, dut, lambda v: b.set_in(0, v),
+                                          lambda: b.out(0), lvl, lvl))
+        await b.cycles_wait(rnd.randint(10, 20))
+        seen_u.add(await edge_to_response(b, dut, lambda v: b.set_in(1, v),
+                                          lambda: b.out(1), lvl, lvl))
+    assert seen_f == {8}, f"filtered pin must answer in 8 cycles, saw {sorted(seen_f)}"
+    assert seen_u == {4}, f"unfiltered pin must answer in 4 cycles, saw {sorted(seen_u)}"
+
+    async def pulse(level, width):
+        """Hold in[0] at 'level' for 'width' cycles, then return; count y changes."""
+        base, changes, q = 1 - level, 0, b.out(0)
+        b.set_in(0, level)
+        await b.cycles_wait(width)
+        b.set_in(0, base)
+        for _ in range(30):
+            await RisingEdge(dut.clk)
+            v = b.out(0)
+            changes += v != q
+            q = v
+        return changes
+
+    for base in (0, 1):                        # spikes up from low, and down from high
+        b.set_in(0, base)
+        await b.cycles_wait(30)
+        assert b.out(0) == base
+        for width in (1, 2, 3):
+            n = await pulse(1 - base, width)
+            assert n == 0, f"{width}-cycle spike from {base} got through ({n} changes)"
+        assert await pulse(1 - base, 4) == 2, "a 4-cycle pulse must be seen"
+    assert b.error == 0

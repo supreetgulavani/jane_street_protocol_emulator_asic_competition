@@ -40,4 +40,5 @@ addrmap reflex_csr {
           field {} init_val[28:16] = 0; field {} msb_first[31:31] = 0; } CHAN_CFG @ 0x2C;
     reg { field {} match[7:0] = 0; field {} mask[15:8] = 0; } MATCH @ 0x30;
     reg { default sw = r; field {} id[31:0] = 0x52464C58; } ID @ 0x34;
+    reg { field {} filter[12:0] = 0; } FILTER @ 0x38;
 };

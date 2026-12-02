@@ -41,6 +41,7 @@ module reflex_io (
     input   logic   [7:0]   cfg_od,             // open drain set
     input   logic   [7:0]   cfg_init_oe,        // idle enables
     input   logic   [12:0]  cfg_init_val,       // idle values
+    input   logic   [12:0]  cfg_filter,         // glitch filter on, per input pin
 
     output  logic   [12:0]  out_val,            // o/p flops
     output  logic   [7:0]   out_oe              // o/p enable flops - bidirectional channel 
@@ -65,8 +66,35 @@ always_ff @(posedge clk) begin
     end
 end
 
-assign pin_sync = s2;
-assign live = {go_evt, tmr_evt, ~s2 & prev, s2 & ~prev};
+// GLITCH FILTER, per pin, between the synchronizer and the edge detector.
+// The filtered level fv only changes when 4 samples in a row (s2, prev, h2,
+// h3) agree, so a spike of 1 to 3 samples (up to 60 ns at 50 MHz; the I2C
+// spec asks for 50 ns) never reaches the matcher. On a filtered pin every
+// edge and level arrives exactly FILTER_DELAY = 4 cycles later than on an
+// unfiltered one: a fixed delay, not a variable one.
+logic [12:0] h2, h3;            // s2 delayed 2 and 3 cycles
+logic [12:0] fv, fq;            // filtered level, and fv one cycle ago
+logic [12:0] lvl, lvl_prev;     // what the matcher sees, per pin
+
+always_ff @(posedge clk) begin
+    if(!rst_n) begin
+        h2 <= 13'd0;
+        h3 <= 13'd0;
+        fv <= 13'd0;
+        fq <= 13'd0;
+    end else begin
+        h2 <= prev;
+        h3 <= h2;
+        fv <= (fv | (s2 & prev & h2 & h3)) & ~(~s2 & ~prev & ~h2 & ~h3);
+        fq <= fv;
+    end
+end
+
+assign lvl      = (s2 & ~cfg_filter) | (fv & cfg_filter);
+assign lvl_prev = (prev & ~cfg_filter) | (fq & cfg_filter);
+
+assign pin_sync = lvl;
+assign live = {go_evt, tmr_evt, ~lvl & lvl_prev, lvl & ~lvl_prev};
 assign seen = live | pend;
 
 // an event arriving while the same event is still pending is lost
@@ -195,13 +223,16 @@ endgenerate
 `ifdef FORMAL
   // ---- lemmas owned by this module (see formal/README.md) ----
     logic [3:0]  f_cnt;
-    logic [12:0] f_in1, f_in2, f_in3;
+    logic [12:0] f_in1, f_in2, f_in3, f_in4, f_in5, f_in6;
     always_ff @(posedge clk) begin
         if (!rst_n) f_cnt <= 4'd0;
         else if (f_cnt != 4'd15) f_cnt <= f_cnt + 4'd1;
             f_in1 <= pins_in;
             f_in2 <= f_in1;
             f_in3 <= f_in2;
+            f_in4 <= f_in3;
+            f_in5 <= f_in4;
+            f_in6 <= f_in5;
         end
 
     logic [28:0] f_seen_q;
@@ -218,7 +249,22 @@ endgenerate
         assert (s2 == f_in2);
         assert (prev == f_in3);
         // what the matcher reads as a level is the synchronized value too
-        assert (pin_sync == f_in2);
+        // (on every pin whose glitch filter is off)
+        assert (((pin_sync ^ f_in2) & ~cfg_filter) == 13'd0);
+        end
+        if (rst_n && f_cnt >= 4'd8) begin
+        // GLITCH FILTER, stated against the pins themselves:
+        // its history is the input delayed 4 and 5 cycles,
+        assert (h2 == f_in4);
+        assert (h3 == f_in5);
+        // a pin that held one value for 4 samples (inputs 3 to 6 cycles
+        // ago) is seen at that value,
+        assert ((f_in3 & f_in4 & f_in5 & f_in6 & ~fv) == 13'd0);
+        assert ((~f_in3 & ~f_in4 & ~f_in5 & ~f_in6 & fv) == 13'd0);
+        // and the filtered level only ever changes to a value the pin held
+        // for 4 samples in a row: a shorter spike can never get through.
+        assert (((fv ^ fq) & ~((f_in3 & f_in4 & f_in5 & f_in6 & fv)
+                             | (~f_in3 & ~f_in4 & ~f_in5 & ~f_in6 & ~fv))) == 13'd0);
         end
         if (rst_n && f_cnt >= 4'd1 && f_hold_q) begin
         // NO LOST EVENTS: anything visible in a cycle where the engine could

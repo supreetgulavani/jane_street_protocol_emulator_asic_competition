@@ -30,7 +30,7 @@ module reflex_core(
 // host <-> engine
 logic        run, init, step, go_evt, srst;
 logic [7:0]  cfg_init_oe, cfg_match, cfg_mask;
-logic [12:0] cfg_init_val;
+logic [12:0] cfg_init_val, cfg_filter;
 logic        cfg_msb_first;
 logic        h_mem_wen, h_mem_ren;
 logic [7:0]  h_mem_addr;
@@ -135,11 +135,11 @@ reflex_mem u_mem(
 assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		cfg_init_val, cfg_msb_first, cfg_match, cfg_mask, h_mem_wen, h_mem_ren,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
-		rx_pop} = f_host[158:0];
+		rx_pop, cfg_filter} = f_host[171:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
-                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, f_host[191:159]};
+                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, f_host[191:172]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -160,6 +160,7 @@ reflex_host u_host (
 	.cfg_msb_first(cfg_msb_first),
 	.cfg_match    (cfg_match),
 	.cfg_mask     (cfg_mask),
+	.cfg_filter   (cfg_filter),
 	.mem_wen      (h_mem_wen),
 	.mem_ren      (h_mem_ren),
 	.mem_addr     (h_mem_addr),
@@ -256,6 +257,7 @@ reflex_io u_io (
 	.bit_post    (bit_post),
 	.bit_smp     (bit_smp),
 	.cfg_od      (cfg_od),
+	.cfg_filter  (cfg_filter),
 	.cfg_init_oe (cfg_init_oe),
 	.cfg_init_val(cfg_init_val),
 	.out_val     (out_val),
@@ -336,11 +338,14 @@ initial assume (!rst_n);
 // The proofs cut the host port out (formal/*.sby): run, init, step, go,
 // FIFO traffic and memory writes are all free to do anything in any cycle.
 // The one thing assumed about the host is that it does not rewrite the
-// open-drain configuration while the engine is running.
-logic [7:0] f_od_q;
+// open-drain or glitch filter configuration while the engine is running.
+logic [7:0]  f_od_q;
+logic [12:0] f_filt_q;
 always_ff @(posedge clk) begin
-	f_od_q <= cfg_od;
+	f_od_q   <= cfg_od;
+	f_filt_q <= cfg_filter;
 	if (rst_n && f_age != 4'd0) assume (cfg_od == f_od_q);
+	if (rst_n && f_age != 4'd0) assume (cfg_filter == f_filt_q);
 end
 
 // ===================================================================
@@ -373,7 +378,8 @@ always_ff @(posedge clk) begin
 end
 
 logic f_rule_ok, f_edge, f_trig;
-assign f_rule_ok = (f_cache0[4:0] == 5'd16 + {1'b0, f_p})        // src = pin f_p
+assign f_rule_ok = !cfg_filter[f_p]                              // unfiltered pin
+				&& (f_cache0[4:0] == 5'd16 + {1'b0, f_p})        // src = pin f_p
 				&& (f_cache0[6:5] == {1'b0, f_fall})            // rise / fall
 				&& !f_cache0[7] && (f_cache0[14:13] == 2'd0)    // no conditions
 				&& (f_cache0[18:15] == f_c)                     // pin action 1

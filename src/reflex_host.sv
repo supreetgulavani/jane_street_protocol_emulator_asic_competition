@@ -33,6 +33,7 @@ module reflex_host (
     output logic        cfg_msb_first,
     output logic [7:0]  cfg_match,
     output logic [7:0]  cfg_mask,
+    output logic [12:0] cfg_filter,   // glitch filter on, per input pin
 
     // rule memory, host side
     output logic        mem_wen,
@@ -77,7 +78,7 @@ localparam logic [6:0] CSR_CTRL = 7'd0, CSR_STATUS = 7'd1, CSR_RULE_ADDR = 7'd2,
 						CSR_RULE_LO = 7'd3, CSR_RULE_HI = 7'd4, CSR_CONST_ADDR = 7'd5,
 						CSR_CONST_DATA = 7'd6, CSR_TX_FIFO = 7'd7, CSR_RX_FIFO = 7'd8,
 						CSR_TIMESTAMP = 7'd9, CSR_ERROR = 7'd10, CSR_CHAN_CFG = 7'd11,
-						CSR_MATCH = 7'd12, CSR_ID = 7'd13;
+						CSR_MATCH = 7'd12, CSR_ID = 7'd13, CSR_FILTER = 7'd14;
 localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
 
 //serial front
@@ -201,6 +202,7 @@ if (!rst_n) begin
 	cfg_msb_first <= 1'b0;
 	cfg_match     <= 8'd0;
 	cfg_mask      <= 8'd0;
+	cfg_filter    <= 13'd0;
 	err           <= 5'd0;
 	evt           <= 1'b0;
 end else begin
@@ -246,6 +248,8 @@ end else begin
 			cfg_match <= wdata[7:0];
 			cfg_mask  <= wdata[15:8];
 		end
+		CSR_FILTER:
+			cfg_filter <= wdata[12:0];
 		default: ;
 	endcase
 	end
@@ -274,6 +278,7 @@ case (raddr)
 	CSR_CHAN_CFG:   rdata = {cfg_msb_first, 2'd0, cfg_init_val, cfg_init_oe, cfg_od};
 	CSR_MATCH:      rdata = {16'd0, cfg_mask, cfg_match};
 	CSR_ID:         rdata = ID_VALUE;
+	CSR_FILTER:     rdata = {19'd0, cfg_filter};
 	default:        rdata = 32'd0;
 endcase
 end

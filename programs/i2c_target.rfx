@@ -12,8 +12,8 @@ match 0xA0 mask 0xFE            # address 0x50, R/W bit ignored
 const SEVEN = 7
 const FILL  = 0xFF
 
-pin scl = uio[0] open-drain idle z
-pin sda = uio[1] open-drain idle z
+pin scl = uio[0] open-drain idle z filter
+pin sda = uio[1] open-drain idle z filter
 
 state IDLE:
   on sda fall if scl high: cnt = SEVEN -> ADDR                 # START

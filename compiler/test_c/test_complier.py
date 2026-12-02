@@ -174,3 +174,19 @@ def test_deadline_relative_timer_encodes():
     assert I.unpack(img.words[0])["tmr_op"] == I.T_A_ADD
     assert I.unpack(img.words[1])["tmr_op"] == I.T_B_ADD
     assert img.consts == [100, 7]
+
+
+def test_glitch_filter_option():
+    src = ("clock 50MHz\npin a = in[0] filter\npin s = uio[2] open-drain idle z filter\n"
+           "pin c = in[1]\npin y = out[0] idle 0\n"
+           "state S:\n  on a rise gap 40ns deadline 160ns: toggle y\n"
+           "  on c rise gap 40ns deadline 80ns: toggle y\n")
+    img = compile_text(src)
+    assert img.filter == (1 << 8) | (1 << 2)            # in[0] is index 8, uio[2] is 2
+    assert (I.CSR_FILTER, img.filter) in img.csr_writes()
+    # a filtered pin costs FILTER_DELAY more: 160 ns is 8 cycles, 140 ns is not enough
+    msg = bad(src.replace("deadline 160ns", "deadline 140ns").split("clock 50MHz\n", 1)[1],
+              r"glitch filter", header="clock 50MHz\n")
+    assert f"{I.LATENCY + I.FILTER_DELAY} cycles" in msg
+    bad("pin z = out[1] idle 0 filter\nstate S:\n  on a rise: toggle y\n",
+        r"only inputs can be filtered")

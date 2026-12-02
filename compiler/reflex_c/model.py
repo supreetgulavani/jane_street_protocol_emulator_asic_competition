@@ -42,6 +42,7 @@ class Model:
         self.rule_hi = 0
         self.const_addr = 0
         self.od = 0
+        self.filt_en = 0       # FILTER register: glitch filter per input pin
         self.init_oe = 0
         self.init_val = 0
         self.msb_first = 0
@@ -55,6 +56,11 @@ class Model:
         self.s1 = 0
         self.s2 = 0
         self.prev = 0
+        self.h2 = 0            # glitch filter history: s2 delayed 2 and 3
+        self.h3 = 0
+        self.fv = 0            # filtered level: changes after 4 equal samples
+        self.fq = 0            # fv one cycle ago
+        self.lvl = 0           # level the matcher sees (filtered where enabled)
         self.pend = 0          # bits 0..12 rise, 13..25 fall, 26 tA, 27 tB, 28 go
         self.out_val = 0
         self.out_oe = 0
@@ -136,6 +142,8 @@ class Model:
             return I.cfg_word(self.od, self.init_oe, self.init_val, self.msb_first)
         if addr == I.CSR_MATCH:
             return self.match | (self.mask << 8)
+        if addr == I.CSR_FILTER:
+            return self.filt_en
         if addr == I.CSR_ID:
             return I.ID_VALUE
         return 0
@@ -196,8 +204,12 @@ class Model:
             n_rb_q = 1
 
         # engine: events and match
-        rise = s.s2 & ~s.prev & 0x1FFF
-        fall = ~s.s2 & s.prev & 0x1FFF
+        fe = s.filt_en
+        lvl = ((s.s2 & ~fe) | (s.fv & fe)) & 0x1FFF
+        lvl_prev = ((s.prev & ~fe) | (s.fq & fe)) & 0x1FFF
+        s.lvl = lvl
+        rise = lvl & ~lvl_prev & 0x1FFF
+        fall = ~lvl & lvl_prev & 0x1FFF
         active = bool((s.run or s.stepping) and s.phase != I.PH_IDLE)
         evA = 1 if (active and s.runA and s.tA <= 2) else 0
         evB = 1 if (active and s.runB and s.tB <= 2) else 0
@@ -209,7 +221,7 @@ class Model:
         cntz = 1 if s.cnt == 0 else 0
         mtch = 1 if ((s.sr ^ s.match) & s.mask) == 0 else 0
         txne = 1 if s.tx else 0
-        qv = s.s2 | (cntz << 13) | (mtch << 14) | (txne << 15)
+        qv = lvl | (cntz << 13) | (mtch << 14) | (txne << 15)
 
         hits = [i for i in range(4)
                 if armed and s._match(s.cache[i], seen, qv, cntz, mtch, txne)]
@@ -248,7 +260,7 @@ class Model:
         elif s.phase == I.PH_READY:
             if fire:
                 n_act = s.cache[sel_rule]
-                n_snap = s.s2
+                n_snap = lvl
                 n_phase = I.PH_EXEC
         elif s.phase == I.PH_EXEC:
             f = I.unpack(s.act)
@@ -495,6 +507,8 @@ class Model:
             elif waddr == I.CSR_MATCH:
                 s.match = wdata & 0xFF
                 s.mask = (wdata >> 8) & 0xFF
+            elif waddr == I.CSR_FILTER:
+                s.filt_en = wdata & 0x1FFF
         if srst:
             n_tx, n_rx = [], []
             n_err, n_evt = 0, 0
@@ -520,6 +534,10 @@ class Model:
         s.err, s.evt = n_err, n_evt
         s.mem_dout = n_mem_dout
         s.wpend, s.rpend, s.paddr = n_wpend, n_rpend, n_paddr
+        ones = s.s2 & s.prev & s.h2 & s.h3
+        zeros = ~(s.s2 | s.prev | s.h2 | s.h3)
+        s.fq, s.fv = s.fv, (s.fv | ones) & ~zeros & 0x1FFF
+        s.h3, s.h2 = s.h2, s.prev
         s.prev, s.s2, s.s1 = s.s2, s.s1, pins_in
         s.pend = n_pend
         s.out_val, s.out_oe = n_val, n_oe & 0xFF
@@ -568,7 +586,7 @@ class Model:
             t = (False, False, bool(mtch), not mtch)[evt]
         elif I.SRC_PIN0 <= src < I.SRC_PIN0 + I.N_PINS:
             p = src - I.SRC_PIN0
-            lvl = (self.s2 >> p) & 1
+            lvl = (self.lvl >> p) & 1
             t = (bool((seen >> p) & 1), bool((seen >> (13 + p)) & 1),
                  bool(lvl), not lvl)[evt]
         else:

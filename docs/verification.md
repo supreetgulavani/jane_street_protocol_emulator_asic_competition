@@ -156,7 +156,7 @@ comparison could not see them; each fix below came with a test that does.
 | 4 | A host rule read or write during a fetch hung the running program | fixed: the host access waits for the fetch (at most 4 cycles) |
 | 5 | The I2C target ignored START in 7 of 12 states | fixed in `programs/i2c_target.rfx` |
 | 6 | PULSEWIRE ignored an abort during its reply | fixed in `programs/pulsewire.rfx` |
-| 7 | Inputs have no glitch filter: one 20 ns spike counts as an I2C clock | **open** |
+| 7 | Inputs had no glitch filter: one 20 ns spike counted as an I2C clock | fixed: `filter` pin option (spikes under 4 cycles never seen, fixed +4 cycles); `glitch_filter_fixed_delay_and_spikes` and proof lemmas |
 | 8 | `make mutate` crashed, and the score was overstated ("9 of 9") | fixed: 8 of 8 with traces from reset |
 | 9 | The harden config could not work (SRAM paths, power) | fixed in `src/config.json`; first harden with it pending |
 | 10 | Pausing a program that waits on a timer hung it on resume | fixed: timers freeze while paused; `pause_freezes_time` |

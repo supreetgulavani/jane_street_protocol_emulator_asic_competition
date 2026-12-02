@@ -28,6 +28,7 @@ class Pin:
     idx: int
     od: bool = False
     idle: str = "z"      # "0" | "1" | "z"
+    filter: bool = False # glitch filter: a level must hold 4 samples
     line: int = 0
 
     @property
@@ -53,6 +54,7 @@ class Rule:
     entry_gap: float = None                     # seconds, after the rule that entered the state
     deadline: float = None                      # seconds
     trigger_is_pin_event: bool = False
+    trigger_pin: object = None                  # Pin, for pin triggers
     worst_cycles: int = None
     worst_path: str = ""
 
@@ -75,6 +77,7 @@ class Image:
         self.consts = []         # values, table order
         self.const_names = []
         self.cfg = 0
+        self.filter = 0          # FILTER register: glitch filter per input pin
         self.match = 0
         self.mask = 0
         self.states = []         # State objects (for listing / tests)
@@ -87,6 +90,7 @@ class Image:
         """The program as (csr address, data) writes, in load order."""
         w = [(I.CSR_CTRL, I.CTRL_SRST),
              (I.CSR_CHAN_CFG, self.cfg),
+             (I.CSR_FILTER, self.filter),
              (I.CSR_MATCH, self.match | (self.mask << 8))]
         if self.consts:
             w.append((I.CSR_CONST_ADDR, 0))
@@ -113,6 +117,7 @@ class Image:
 
     def pdl(self, run=True):
         names = {I.CSR_CTRL: "CTRL", I.CSR_CHAN_CFG: "CHAN_CFG", I.CSR_MATCH: "MATCH",
+                 I.CSR_FILTER: "FILTER",
                  I.CSR_CONST_ADDR: "CONST_ADDR", I.CSR_CONST_DATA: "CONST_DATA",
                  I.CSR_RULE_ADDR: "RULE_ADDR", I.CSR_RULE_LO: "RULE_DATA_LO",
                  I.CSR_RULE_HI: "RULE_DATA_HI"}
@@ -131,7 +136,7 @@ class Image:
             "msb_first": self.msb_first,
             "states": [s.name for s in self.states],
             "consts": dict(zip(self.const_names, self.consts)),
-            "cfg": self.cfg, "match": self.match, "mask": self.mask,
+            "cfg": self.cfg, "filter": self.filter, "match": self.match, "mask": self.mask,
             "words": [f"{w:016x}" for w in self.words],
             "csr_writes": [[a, d] for a, d in self.csr_writes()],
             "warnings": self.warnings,
@@ -148,7 +153,8 @@ class Image:
         for p in self.pins.values():
             mode = "" if p.kind != "uio" else (" open-drain" if p.od else " push-pull")
             idle = "" if p.kind == "in" else f" idle {p.idle}"
-            L.append(f"  {p.name:<10} {p.kind}[{p.idx}]{mode}{idle}")
+            filt = " filter" if p.filter else ""
+            L.append(f"  {p.name:<10} {p.kind}[{p.idx}]{mode}{idle}{filt}")
         L += ["", "Constants"]
         for i, (n, v) in enumerate(zip(self.const_names, self.consts)):
             L.append(f"  [{i:2d}] {n:<28} = {v:6d}")
@@ -353,6 +359,10 @@ class _Compiler:
                 if kind != "uio":
                     self.err(f"only uio pins choose a drive mode ({name} is {kind})")
                 p.od = t == "open-drain"
+            elif t == "filter":
+                if kind == "out":
+                    self.err(f"'{name}' is a dedicated output; only inputs can be filtered")
+                p.filter = True
             elif t == "idle" and i + 1 < len(toks):
                 i += 1
                 if toks[i] not in ("0", "1", "z"):
@@ -495,6 +505,7 @@ class _Compiler:
             f["src"] = I.SRC_PIN0 + p.in_idx
             f["evt"] = lv[m.group(2)]
             r.trigger_is_pin_event = m.group(2) in ("rise", "fall")
+            r.trigger_pin = p
             return
         self.err(f"cannot understand trigger '{t}'")
 
@@ -787,7 +798,8 @@ class _Compiler:
                                 f"engine busy {busy} cycles"
                                 + (f"; the declared gap of {g * 1e9:g} ns covers "
                                    f"only {gc} of them" if g is not None else ""))
-                r.worst_cycles = I.LATENCY + worst
+                filt = I.FILTER_DELAY if (r.trigger_pin and r.trigger_pin.filter) else 0
+                r.worst_cycles = I.LATENCY + filt + worst
                 r.worst_path = path
                 if r.deadline is not None:
                     have = r.worst_cycles * T_ns
@@ -806,6 +818,7 @@ class _Compiler:
                             f"  worst case: {r.worst_cycles} cycles = {have:g} ns "
                             f"at {self.clock_hz / 1e6:g} MHz\n"
                             f"  = {I.LATENCY} cycles fixed reaction"
+                            + (f" + {filt} cycles glitch filter" if filt else "")
                             + (f" + {worst} cycles waiting\n  path: {path}" if worst
                                else "\n  the fixed reaction alone is too slow; "
                                     "only a faster clock helps") + fix, r.line)
@@ -863,6 +876,7 @@ class _Compiler:
                 if p.idle == "1":
                     val |= bit
         img.cfg = I.cfg_word(od, oe, val, self.msb_first)
+        img.filter = sum(1 << p.in_idx for p in self.pins.values() if p.filter)
         img.warnings = self.warnings
         img.timing = self.timing
         return img

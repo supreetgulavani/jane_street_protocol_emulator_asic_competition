@@ -56,6 +56,17 @@ deliberate bugs by `make mutate`) and measured in simulation (`test_core`).
 
 All guarantees are in cycles, so a slower clock never breaks a proof.
 
+**Glitch filter (optional, per pin).** A pin declared with `filter` goes
+through a filter between the synchronizer and the edge detector: its level
+only changes once 4 samples in a row agree. A spike of 1 to 3 samples (up to
+60 ns at 50 MHz, more than the 50 ns the I2C spec requires suppressing) never
+reaches the matcher. Every edge and level of a filtered pin arrives exactly 4
+cycles later, so its reaction is a fixed 8 cycles instead of 4; the compiler
+adds those 4 cycles in its deadline check. Unfiltered pins are unchanged, and
+the 4-cycle proof above is stated for them. The filter's own behaviour is
+proven against the pins (`reflex_io` lemmas) and measured in
+`test_core.glitch_filter_fixed_delay_and_spikes`.
+
 ### When the engine is not armed
 
 The matcher is off in two situations, both of fixed length:
@@ -177,6 +188,7 @@ clock domain exists in the chip.
 | 11 | CHAN_CFG | [7:0] open-drain, [15:8] idle output enable, [28:16] idle value, [31] MSB first |
 | 12 | MATCH | [7:0] match, [15:8] mask |
 | 13 | ID | 0x52464C58 ("RFLX") |
+| 14 | FILTER | [12:0] glitch filter on, per input pin (0..7 uio, 8..12 in) |
 
 The same map is in `docs/reflex_csr.rdl` for gen_tool. The serial framing
 sits in front of a plain `csr_we / csr_re / addr / data` interface inside
@@ -186,7 +198,7 @@ sits in front of a plain `csr_we / csr_re / addr / data` interface inside
 
 | Module | Contents |
 |---|---|
-| `reflex_io` | synchronizers, edge detect, sticky event latches, output flops, open-drain logic |
+| `reflex_io` | synchronizers, glitch filters, edge detect, sticky event latches, output flops, open-drain logic |
 | `reflex_mem` | SRAM wrapper (behavioural, IHP macro, or "any word" for proofs) |
 | `reflex_seq` | state, phase, fetch FSM, run / halt / single-step |
 | `reflex_rules` | rule cache, 4 matchers, priority, action register |

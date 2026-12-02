@@ -17,6 +17,7 @@ FIFO_DEPTH = 8
 
 # Latency facts the compiler reasons with (all in clock cycles)
 LATENCY = 4          # pin edge -> pin response, engine armed
+FILTER_DELAY = 4     # extra cycles on a pin with the glitch filter on
 BUSY_STAY = 1        # non-armed cycles after a rule that stays in its state
 BUSY_MOVE = 6        # non-armed cycles after a rule that changes state
 MIN_TIMER_STAY = BUSY_STAY + 1   # smallest exact timer period, same state
@@ -83,6 +84,7 @@ A_NEVER, A_CNTZ, A_SAMPLE, A_MATCH = range(4)
 CSR_CTRL, CSR_STATUS, CSR_RULE_ADDR, CSR_RULE_LO, CSR_RULE_HI = 0, 1, 2, 3, 4
 CSR_CONST_ADDR, CSR_CONST_DATA, CSR_TX_FIFO, CSR_RX_FIFO = 5, 6, 7, 8
 CSR_TIMESTAMP, CSR_ERROR, CSR_CHAN_CFG, CSR_MATCH, CSR_ID = 9, 10, 11, 12, 13
+CSR_FILTER = 14          # [12:0] glitch filter on, per input pin (in_idx)
 
 CTRL_RUN, CTRL_INIT, CTRL_STEP, CTRL_GO, CTRL_SRST = 1, 2, 4, 8, 16
 

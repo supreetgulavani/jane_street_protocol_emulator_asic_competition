@@ -22,7 +22,7 @@ R=Path(__file__).resolve().parent.parent
 muts={
  "M0 no change (control: must NOT be caught)": ("reflex_io.sv", "`default_nettype none", "`default_nettype none"),
  "M1 output drives the wrong value": ("reflex_io.sv", "out_val[c] <= b; out_oe[c] <= 1'b1;", "out_val[c] <= ~b; out_oe[c] <= 1'b1;"),
- "M2 synchronizer one flop short": ("reflex_io.sv", "assign pin_sync = s2;", "assign pin_sync = s1;"),
+ "M2 synchronizer one flop short": ("reflex_io.sv", "assign lvl = (s2 & ~cfg_filter) | (fv & cfg_filter);", "assign lvl = (s1 & ~cfg_filter) | (fv & cfg_filter);"),
  "M3 action register loads every cycle (equivalent: must NOT be caught)": ("reflex_rules.sv", "end else if (fire) begin act <= cache[fire_idx][63:15];", "end else if (1'b1) begin act <= cache[fire_idx][63:15];"),
  "M4 priority picks rule 1 over rule 0": ("reflex_rules.sv", "if (hit[0]) fire_idx = 2'd0; else if (hit[1]) fire_idx = 2'd1;", "if (hit[1]) fire_idx = 2'd1; else if (hit[0]) fire_idx = 2'd0;"),
  "M5 events dropped during fetch": ("reflex_io.sv", "pend <= (pend | live) & ~{1'b0, tmr_clr, 26'd0};", "pend <= pend & ~{1'b0, tmr_clr, 26'd0};"),
@@ -30,6 +30,7 @@ muts={
  "M7 FIFO overflow not reported": ("reflex_data.sv", "assign err_tx_ovf = tx_push & tx_full;", "assign err_tx_ovf = 1'b0;"),
  "M8 open-drain channel driven high": ("reflex_io.sv", "default: out_oe[c] <= ~b;", "default: out_oe[c] <= 1'b1;"),
  "M9 one synchronizer flop removed (react in 3)": ("reflex_io.sv", "s2 <= s1;", "s2 <= pins_in;"),
+ "M10 glitch filter passes a 3-sample spike": ("reflex_io.sv", "fv <= (fv | (s2 & prev & h2 & h3)) & ~(~s2 & ~prev & ~h2 & ~h3);", "fv <= (fv | (s2 & prev & h2)) & ~(~s2 & ~prev & ~h2);"),
 }
 
 def anchor(code):

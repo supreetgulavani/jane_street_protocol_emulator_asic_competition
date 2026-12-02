@@ -24,7 +24,8 @@ program and *every* host behaviour, because:
 | Property | Where | Statement |
 |---|---|---|
 | **Fixed latency (headline)** | `reflex_core` | Armed engine, rule 0 is "on pin P rise/fall: drive channel C 0/1", edge first sampled 2 clock edges ago ⇒ 2 cycles later channel C's output flop has the value, and 1 cycle later it still had its old value. Exactly 4 edges, for any P, C, polarity and any other rule contents |
-| Synchronizer depth | `reflex_io` | matcher sees `pins_in` exactly 2 edges late, both as levels (`pin_sync`) and for edges (`s2`, with `prev` the 3rd) |
+| Synchronizer depth | `reflex_io` | matcher sees `pins_in` exactly 2 edges late, both as levels (`pin_sync`) and for edges (`s2`, with `prev` the 3rd), on every unfiltered pin |
+| Glitch filter | `reflex_io` | a filtered level follows any input that held one value for 4 samples, and changes only to a value the input held for 4 samples in a row: no shorter spike gets through |
 | Matched = executed | `reflex_rules` | the action register holds exactly the rule that matched; nothing fires unless armed; lowest index wins |
 | Action stage | `reflex_io` | for an arbitrary channel and every pin op, push-pull, open-drain and dedicated output: the flops show the action one cycle later |
 | Exact busy windows | `reflex_seq` | EXEC lasts 1 cycle; FETCH lasts exactly 5; no other phase transitions exist |

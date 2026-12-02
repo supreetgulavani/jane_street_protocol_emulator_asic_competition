@@ -19,6 +19,7 @@ One `.rfx` file per protocol. `#` starts a comment.
     bitorder lsb                         # or msb (default)
     const BIT = 115200 baud              # real units, converted to cycles
     pin tx = out[0] idle 1               # out[n], in[n], or uio[n] push-pull|open-drain
+    pin scl = uio[2] open-drain idle z filter   # 'filter': ignore spikes < 4 cycles, +4 cycles
     match 0xA0 mask 0xFE                 # optional: for 'match' conditions
 
     state IDLE:
