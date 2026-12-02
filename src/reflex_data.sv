@@ -38,7 +38,7 @@ module reflex_data (
     output logic        bit_pre,
     output logic        bit_post,
     output logic        bit_smp,
-    output logic        alt,          // take next_alt
+    output logic        alt,          // take the branch: next | 1
 
     output logic        cntz,
     output logic        mtch,

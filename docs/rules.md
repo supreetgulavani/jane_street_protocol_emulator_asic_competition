@@ -20,8 +20,8 @@ that never fires, so unprogrammed slots are harmless.
 | 37:36 | `cnt_op` | 0 none, 1 decrement (stops at 0), 2 load 8, 3 load constant |
 | 41:38 | `tmr_op` | timer op (table below) |
 | 45:42 | `const_idx` | constant table index used by this rule |
-| 51:46 | `next` | next state |
-| 57:52 | `next_alt` | next state when the branch condition holds |
+| 51:46 | `next` | next state; when the branch condition holds, `next \| 1` instead |
+| 57:52 | `rsvd` | reserved, zero (freed for review items 9, 10 and 12) |
 | 59:58 | `alt_cond` | 0 never, 1 counter is zero after this rule, 2 sampled bit is 1, 3 match after this rule |
 | 60 | `f_event` | set EVT |
 | 61 | `f_error` | set the rule error flag (ERROR pin) |
@@ -89,8 +89,8 @@ name the same channel, action 2 wins.
 ## A worked example
 
 `on timer A: drive tx data; shift 1; cnt--; timer A = BIT -> DATA | cnt==0 -> STOP`
-from `programs/uart_tx.rfx` (state DATA = 1, STOP = 2, `tx` = `out[0]` =
-channel 8, BIT = constant 0) encodes as `0x0420405e202c0002`:
+from `programs/uart_tx.rfx` (state DATA = 2, STOP = 3, `tx` = `out[0]` =
+channel 8, BIT = constant 0) encodes as `0x0400805e202c0002`:
 
 | Field | Value | |
 |---|---|---|
@@ -99,6 +99,15 @@ channel 8, BIT = constant 0) encodes as `0x0420405e202c0002`:
 | data_op, smp_src | 1, 14 | shift, shifting in a 1 |
 | cnt_op | 1 | decrement |
 | tmr_op, const_idx | 1, 0 | A ← constant 0 |
-| next, next_alt, alt_cond | 1, 2, 1 | DATA, or STOP when the counter hits zero |
+| next, alt_cond | 2, 1 | DATA (2), or `2 \| 1` = STOP (3) when the counter hits zero |
+
+**Branch targets come in pairs.** A rule stores only `next`; its branch
+target is always `next | 1`. The compiler numbers states so that this holds:
+the two targets of every branch sit at an even number and the odd number
+after it, and other states are numbered in the order they are written. A
+state can therefore be in only one branch pair, always in the same place,
+and the first state (where a program starts, state 0) cannot be a branch
+target. A program that breaks this is refused with the conflict named; all
+programs in `programs/` fit. This freed 6 bits of the rule word.
 
 `make prog` writes a listing like this for every rule of every program.

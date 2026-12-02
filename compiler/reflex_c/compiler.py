@@ -44,7 +44,7 @@ class Pin:
 class Rule:
     line: int
     text: str
-    f: dict = field(default_factory=dict)       # encoded fields except next/next_alt
+    f: dict = field(default_factory=dict)       # encoded fields except next
     next_name: str = None
     alt_name: str = None
     const_val: int = None                       # value needed in the constant table
@@ -134,7 +134,7 @@ class Image:
         return json.dumps({
             "source": self.source, "clock_hz": self.clock_hz,
             "msb_first": self.msb_first,
-            "states": [s.name for s in self.states],
+            "states": {s.name: self.state_num[s.name] for s in self.states},
             "consts": dict(zip(self.const_names, self.consts)),
             "cfg": self.cfg, "filter": self.filter, "match": self.match, "mask": self.mask,
             "words": [f"{w:016x}" for w in self.words],
@@ -160,7 +160,8 @@ class Image:
             L.append(f"  [{i:2d}] {n:<28} = {v:6d}")
         L += ["", "Timing"] + [f"  {t}" for t in self.timing]
         L += ["", "Rules  (addr  word  source)"]
-        for si, st in enumerate(self.states):
+        for st in sorted(self.states, key=lambda st: self.state_num[st.name]):
+            si = self.state_num[st.name]
             L.append(f"state {si} {st.name}")
             for ri in range(I.RULES_PER_STATE):
                 word = self.words[si * 4 + ri]
@@ -695,6 +696,66 @@ class _Compiler:
             return
         self.err(f"cannot understand action '{a}'")
 
+    # state numbers
+    def allocate_states(self):
+        """Give every state its number. A rule with a branch stores only
+        'next'; the branch target is always next | 1. So every branch pair
+        (next, alt) must sit at (2k, 2k + 1), and a branch whose two targets
+        are the same state needs that state at an odd number. States are
+        otherwise numbered in declaration order, and the first state (where a
+        program starts) is always 0."""
+        role, partner, why = {}, {}, {}
+        def need(name, r, pr, line, text):
+            if name in role and (role[name], partner[name]) != (r, pr):
+                self.err(f"state {name} cannot be numbered: {text}, but {why[name]}. "
+                         "A branch's two targets are stored as a pair (next, next | 1), "
+                         "so a state can be in only one such pair, always in the same "
+                         "place. Add a state in between, or swap the branch condition "
+                         "(cnt==0 / cnt!=0) to swap the pair", line)
+            role[name], partner[name] = r, pr
+            why.setdefault(name, f"{text} (line {line})")
+        for st in self.states:
+            for rl in st.rules:
+                if rl.alt_name is None:
+                    continue
+                a, b = rl.next_name, rl.alt_name
+                if a == b:
+                    need(a, "odd", None, rl.line, f"'-> {a} | ... -> {b}' needs it odd")
+                else:
+                    need(a, "even", b, rl.line, f"it is the first target of '-> {a} | ... -> {b}'")
+                    need(b, "odd", a, rl.line, f"it is the branch target of '-> {a} | ... -> {b}'")
+        first = self.states[0].name
+        if role.get(first) == "odd":
+            self.err(f"state {first} is where the program starts (state 0), so it cannot be "
+                     f"a branch target: {why[first]}. Swap the branch condition, or add a "
+                     "state in between", self.states[0].line)
+        num, used = {}, set()
+        def free(cond):
+            return next(k for k in range(2 * I.N_STATES) if k not in used and cond(k))
+        for st in self.states:
+            n = st.name
+            if n in num:
+                continue
+            if role.get(n) in ("even", "odd") and partner.get(n) is not None:
+                e = n if role[n] == "even" else partner[n]
+                o = partner[e]
+                k = free(lambda k: k % 2 == 0 and k + 1 not in used)
+                num[e], num[o] = k, k + 1
+                used |= {k, k + 1}
+            elif role.get(n) == "odd":
+                k = free(lambda k: k % 2 == 1)
+                num[n] = k
+                used.add(k)
+            else:
+                k = free(lambda k: True)
+                num[n] = k
+                used.add(k)
+        top = max(num.values())
+        if top >= I.N_STATES:
+            self.err(f"the branch pairs need state numbers up to {top}; the engine has "
+                     f"{I.N_STATES} states. Fewer branches or fewer states", self.states[0].line)
+        return num
+
     # check
     def check(self):
         T_ns = 1e9 / self.clock_hz
@@ -713,6 +774,8 @@ class _Compiler:
                 for nm in (r.next_name, r.alt_name):
                     if nm is not None and nm not in names:
                         self.err(f"unknown state '{nm}'", r.line)
+
+        self.state_num = self.allocate_states()
 
         # reachability from state 0
         seen, todo = {0}, [0]
@@ -833,7 +896,8 @@ class _Compiler:
         img.states = self.states
         img.pins = self.pins
         img.match, img.mask = self.match, self.mask
-        names = {st.name: i for i, st in enumerate(self.states)}
+        names = self.state_num
+        img.state_num = dict(names)
 
         table = []
         tnames = []
@@ -852,15 +916,18 @@ class _Compiler:
                      f"the table holds {I.N_CONST}", self.states[0].line)
         img.consts, img.const_names = table, tnames
 
-        for st in self.states:
+        by_num = {n: st for st in self.states for nm, n in names.items() if nm == st.name}
+        for num in range(max(names.values()) + 1):
+            st = by_num.get(num)
             for k in range(I.RULES_PER_STATE):
-                if k < len(st.rules):
+                if st is not None and k < len(st.rules):
                     r = st.rules[k]
                     nxt = names[r.next_name]
-                    alt = names[r.alt_name] if r.alt_name is not None else nxt
-                    img.words.append(I.pack(next=nxt, next_alt=alt, **r.f))
+                    if r.alt_name is not None:
+                        assert names[r.alt_name] == nxt | 1, "state allocation"
+                    img.words.append(I.pack(next=nxt, **r.f))
                 else:
-                    img.words.append(0)
+                    img.words.append(0)        # an unused number: never entered
 
         od = oe = val = 0
         for p in self.pins.values():

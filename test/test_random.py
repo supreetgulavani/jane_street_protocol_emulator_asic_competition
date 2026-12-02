@@ -31,7 +31,6 @@ def random_program(rnd):
             w = rnd.getrandbits(64)
             f = I.unpack(w)
             f["next"] = rnd.randrange(N_STATES)
-            f["next_alt"] = rnd.randrange(N_STATES)
             f["f_halt"] = 1 if rnd.random() < 0.01 else 0
             # bias triggers towards things that happen
             roll = rnd.random()

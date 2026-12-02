@@ -201,7 +201,7 @@ async def open_drain_enforced_in_hardware(dut):
         nxt = (st + 1) % len(ops)
         rules += [I.pack(src=I.SRC_PIN0 + 8, evt=I.EVT_RISE, p1_ch=5, p1_op=ops[st],
                          data_op=I.D_LOAD_CONST, const_idx=0, smp_src=I.SMP_ONE,
-                         next=nxt, next_alt=nxt), 0, 0, 0]
+                         next=nxt), 0, 0, 0]
     await b.csr_write(I.CSR_CTRL, I.CTRL_SRST)
     await b.csr_write(I.CSR_CHAN_CFG, I.cfg_word(od=1 << 5, init_oe=0xFF, init_val=0x1FFF,
                                                  msb_first=1))

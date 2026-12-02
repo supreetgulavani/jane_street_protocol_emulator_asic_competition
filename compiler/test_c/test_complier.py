@@ -32,7 +32,10 @@ def bad(body, pattern, header=HDR):
 def test_examples_compile_without_warnings(path):
     img = compile_file(path)
     assert img.warnings == []
-    assert len(img.words) == 4 * len(img.states) <= I.N_RULES
+    # one word block per state number; branch pairs may leave a number unused
+    nums = sorted(img.state_num.values())
+    assert len(set(nums)) == len(img.states) and nums[0] == 0
+    assert len(img.words) == 4 * (nums[-1] + 1) <= I.N_RULES
     assert len(img.consts) <= I.N_CONST
     assert all(0 <= w < 1 << 64 for w in img.words)
     # every output form is produced
@@ -45,7 +48,7 @@ def test_examples_compile_without_warnings(path):
 def test_pack_unpack_roundtrip():
     f = dict(src=17, evt=1, qual_en=1, qual_src=13, qual_lvl=1, tmr_cond=3, p1_ch=12,
              p1_op=6, p2_ch=3, p2_op=4, data_op=5, smp_src=15, cnt_op=3, tmr_op=11,
-             const_idx=9, next=63, next_alt=42, alt_cond=2, f_event=1, f_error=0,
+             const_idx=9, next=63, rsvd=42, alt_cond=2, f_event=1, f_error=0,
              f_halt=1, f_alt_only=1)
     assert I.unpack(I.pack(**f)) == f
     with pytest.raises(ValueError):
@@ -201,3 +204,21 @@ def test_last_tag_trigger_and_action():
     assert (w[0]["src"], w[0]["evt"], w[0]["tmr_cond"], w[0]["data_op"]) == \
         (I.SRC_TXLAST, I.EVT_HIGH, I.TC_A_ELAPSED, I.D_STORE_RX_LAST)
     assert (w[1]["src"], w[1]["evt"]) == (I.SRC_TXLAST, I.EVT_LOW)
+
+
+def test_branch_targets_are_numbered_in_pairs():
+    img = compile_text(HDR + "state S:\n  on a rise: cnt = 8 -> T\n"
+                             "state T:\n  on a rise: cnt-- -> U | cnt==0 -> V\n"
+                             "state V:\n  on a fall: -> S\nstate U:\n  on a fall: -> T\n")
+    n = img.state_num
+    assert n["S"] == 0 and n["U"] % 2 == 0 and n["V"] == n["U"] | 1
+    w = I.unpack(img.words[4 * n["T"]])
+    assert w["next"] == n["U"] and w["rsvd"] == 0
+
+
+def test_branch_pair_conflicts_are_refused():
+    bad("state S:\n  on a rise: -> T | cnt==0 -> U\n  on a fall: -> U | cnt==0 -> T\n"
+        "state T:\n  on a rise: -> S\nstate U:\n  on a rise: -> S\n",
+        r"cannot be numbered")
+    bad("state S:\n  on a rise: -> T\nstate T:\n  on a rise: -> T | cnt==0 -> S\n",
+        r"where the program starts")

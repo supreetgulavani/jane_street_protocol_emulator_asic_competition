@@ -371,7 +371,7 @@ class Model:
                 alt = ((n_sr ^ s.match) & s.mask) == 0
             else:
                 alt = False
-            nxt = f["next_alt"] if alt else f["next"]
+            nxt = (f["next"] | 1) if alt else f["next"]
 
             if alt or not f["f_alt_only"]:
                 if f["f_event"]:

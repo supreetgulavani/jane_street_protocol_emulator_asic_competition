@@ -103,7 +103,7 @@ Event vector, used for `live`, `pend` and `seen` (29 bits):
 | Name | Width | Meaning | Driven by | Used by |
 |---|---|---|---|---|
 | `state` | 6 | current state number | seq | memory address, host STATUS |
-| `nxt_state` | 6 | state to go to after this rule: `alt ? a_next_alt : a_next` | core | seq |
+| `nxt_state` | 6 | state to go to after this rule: `alt ? {a_next[5:1], 1} : a_next` | core | seq |
 | `phase` | 2 | IDLE / FETCH / READY / EXEC (see `reflex_seq`) | seq | host STATUS |
 | `active` | 1 | engine running and a program loaded | seq | io |
 | `armed` | 1 | matcher enabled this cycle (`active` and READY) | seq | rules, io |
@@ -146,7 +146,7 @@ Event vector, used for `live`, `pend` and `seen` (29 bits):
 | `bit_pre` | 1 | outgoing data bit before this rule's data op | data | io (`drive ... data`) |
 | `bit_post` | 1 | outgoing data bit after this rule's data op | data | io (`drive ... next`) |
 | `bit_smp` | 1 | the sampled bit for this rule | data | io (`drive ... sample`) |
-| `alt` | 1 | take `next_alt` | data | `nxt_state`, `flags_en` |
+| `alt` | 1 | take the branch, to `next \| 1` | data | `nxt_state`, `flags_en` |
 | `cntz` | 1 | counter is zero | data | rules |
 | `mtch` | 1 | `((sr ^ cfg_match) & cfg_mask) == 0` | data | rules |
 | `txne` | 1 | TX FIFO not empty | data | rules |
@@ -169,7 +169,7 @@ Event vector, used for `live`, `pend` and `seen` (29 bits):
 | `a_tmr_op` | 41:38 | timer op | timer |
 | `a_const_idx` | 45:42 | constant table index | timer |
 | `a_next` | 51:46 | next state | `nxt_state` |
-| `a_next_alt` | 57:52 | next state if `alt` | `nxt_state` |
+| `a_rsvd` | 57:52 | reserved (zero), freed by pairing branch targets | unused |
 | `a_alt_cond` | 59:58 | what `alt` tests | data |
 | `a_f_event` | 60 | set EVT | `evt_set` |
 | `a_f_error` | 61 | set the rule error flag | `err_rule` |

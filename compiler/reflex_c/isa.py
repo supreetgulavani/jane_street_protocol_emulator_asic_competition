@@ -41,7 +41,8 @@ FIELDS = {
     "tmr_op":    (38, 4),
     "const_idx": (42, 4),
     "next":      (46, 6),
-    "next_alt":  (52, 6),
+    "rsvd":      (52, 6),   # free since the branch target became next | 1;
+                            # reserved for review items 9, 10 and 12. Zero today.
     "alt_cond":  (58, 2),
     "f_event":   (60, 1),
     "f_error":   (61, 1),

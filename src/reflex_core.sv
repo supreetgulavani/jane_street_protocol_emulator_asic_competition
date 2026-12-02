@@ -84,7 +84,8 @@ logic        err_tx_ovf, err_tx_unf, err_rx_ovf;
 logic [3:0] a_p1_ch, a_p2_ch, a_smp_src, a_tmr_op, a_const_idx;
 logic [2:0] a_p1_op, a_p2_op, a_data_op;
 logic [1:0] a_cnt_op, a_alt_cond;
-logic [5:0] a_next, a_next_alt;
+logic [5:0] a_next;
+logic [5:0] a_rsvd;          // act[57:52], reserved (review items 9, 10, 12)
 logic       a_f_event, a_f_error, a_f_halt, a_f_alt_only;
 
 assign a_p1_ch      = act[18:15];
@@ -97,14 +98,15 @@ assign a_cnt_op     = act[37:36];
 assign a_tmr_op     = act[41:38];
 assign a_const_idx  = act[45:42];
 assign a_next       = act[51:46];
-assign a_next_alt   = act[57:52];
+assign a_rsvd       = act[57:52];
 assign a_alt_cond   = act[59:58];
 assign a_f_event    = act[60];
 assign a_f_error    = act[61];
 assign a_f_halt     = act[62];
 assign a_f_alt_only = act[63];
 
-assign nxt_state = alt ? a_next_alt : a_next;
+// a branch's target is always next | 1: the compiler numbers states in pairs
+assign nxt_state = alt ? {a_next[5:1], 1'b1} : a_next;
 
 logic flags_en, evt_set, err_rule, halt_req;
 assign flags_en = exec & (alt | ~a_f_alt_only);
@@ -329,7 +331,7 @@ reflex_data u_data (
 
 // fire_idx is only used inside reflex_rules; exported for debug/formal
 logic _unused;
-assign _unused = &{1'b0, fire_idx};
+assign _unused = &{1'b0, fire_idx, a_rsvd};
 
 `ifdef FORMAL
 logic [63:0] f_cache0;
