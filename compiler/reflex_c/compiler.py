@@ -488,6 +488,7 @@ class _Compiler:
             "cnt==0": (I.SRC_CNTZ, I.EVT_HIGH), "cnt!=0": (I.SRC_CNTZ, I.EVT_LOW),
             "tx_ready": (I.SRC_TXNE, I.EVT_HIGH), "tx_empty": (I.SRC_TXNE, I.EVT_LOW),
             "match": (I.SRC_MATCH, I.EVT_HIGH), "nomatch": (I.SRC_MATCH, I.EVT_LOW),
+            "tx_last": (I.SRC_TXLAST, I.EVT_HIGH), "tx_more": (I.SRC_TXLAST, I.EVT_LOW),
         }
         key = t.replace(" ", "")
         if key in simple:
@@ -637,7 +638,7 @@ class _Compiler:
             smp.append(smp_of(m.group(1)))
             return
         simple = {"load_tx": I.D_LOAD_TX, "store_rx": I.D_STORE_RX, "xchg": I.D_XCHG,
-                  "load_meas": I.D_LOAD_MEAS}
+                  "load_meas": I.D_LOAD_MEAS, "store_rx_last": I.D_STORE_RX_LAST}
         if a in simple:
             set_once("data_op", simple[a], "data operation")
             return

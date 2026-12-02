@@ -84,15 +84,22 @@ class Model:
         # data
         self.sr = 0
         self.cnt = 0
-        self.tx = []
+        self.tx = []           # entries {last, byte}: bit 8 tags the end of a message
         self.rx = []
+        self.last_q = 0        # the byte last loaded from the TX FIFO was tagged last
+        # streaming host frames
+        self.st_tx = self.st_rx = 0
+        self.st_n = 0
+        self.ld_next = self.skip = self.pres_v = 0
         # bookkeeping for tests (not architectural state)
         self.fired = None      # (state, rule) matched in the last step, or None
 
     # outputs
     @property
     def uo_out(self):
-        return ((self.tdo_sr >> 31) & 1) | (self.evt << 1) | (
+        tdo = ((len(self.tx) == I.FIFO_DEPTH) if (self.st_tx and not self.st_rx)
+               else (self.tdo_sr >> 31) & 1)
+        return int(tdo) | (self.evt << 1) | (
             (1 if self.err else 0) << 2) | (((self.out_val >> 8) & 0x1F) << 3)
 
     @property
@@ -133,7 +140,10 @@ class Model:
         if addr == I.CSR_CONST_DATA:
             return self.const[self.const_addr]
         if addr == I.CSR_RX_FIFO:
-            return (self.rx[0] | 0x100) if self.rx else 0
+            if not self.rx:
+                return 0
+            e = self.rx[0]
+            return (e & 0xFF) | I.RX_VALID | (I.RX_LAST if e & 0x100 else 0)
         if addr == I.CSR_TIMESTAMP:
             return (self.now << 16) | self.meas
         if addr == I.CSR_ERROR:
@@ -160,8 +170,31 @@ class Model:
         tdi = (s.h_s2 >> 2) & 1
         tck_rise = tck and not s.tck_p
         tck_fall = (not tck) and s.tck_p
-        csr_re = s.sh_q and s.bitcnt == 8 and ((s.shin >> 7) & 1) == 0
-        csr_we = s.sh_q and s.bitcnt == 40 and ((s.shin >> 39) & 1) == 1
+        cmd_b = bool(s.sh_q and s.bitcnt == 8)
+        cmd = s.shin & 0xFF
+        streaming = bool(s.st_tx or s.st_rx)
+        slot_end = bool(s.sh_q and streaming and s.st_n == 9)
+        st_push = bool(slot_end and s.st_tx and (s.shin >> 9) & 1)
+        st_pop = bool(slot_end and s.st_rx and s.pres_v)
+        csr_re = cmd_b and ((s.shin >> 7) & 1) == 0
+        csr_we = (s.sh_q and s.bitcnt == 40 and ((s.shin >> 39) & 1) == 1
+                  and not streaming)
+        if self.rx:
+            e = self.rx[0]
+            rx_word = 0x200 | (e & 0x1FF)              # {valid, last, byte}
+        else:
+            rx_word = 0
+        n_st_tx, n_st_rx, n_st_n = s.st_tx, s.st_rx, s.st_n
+        if not sel:
+            n_st_tx = n_st_rx = n_st_n = 0
+        elif cmd_b:
+            n_st_tx = 1 if cmd in (I.STREAM_TX, I.STREAM_DX) else 0
+            n_st_rx = 1 if cmd in (I.STREAM_RX, I.STREAM_DX) else 0
+            n_st_n = 0
+        elif s.sh_q and streaming:
+            n_st_n = 0 if s.st_n == 9 else s.st_n + 1
+        n_ld_next = 1 if (slot_end and s.st_rx) else 0
+        n_skip, n_pres_v = s.skip, s.pres_v
         raddr = s.shin & 0x7F
         waddr = (s.shin >> 32) & 0x7F
         wdata = s.shin & M32
@@ -173,10 +206,20 @@ class Model:
             n_shin = ((s.shin << 1) | tdi) & M40
             n_bitcnt = min(s.bitcnt + 1, 63)
         n_sh_q = 1 if (sel and tck_rise) else 0
-        if csr_re:
+        if cmd_b and cmd in (I.STREAM_RX, I.STREAM_DX):
+            n_tdo = rx_word << 22
+            n_pres_v = rx_word >> 9
+        elif s.ld_next:
+            n_tdo = rx_word << 22
+            n_pres_v = rx_word >> 9
+            n_skip = 1
+        elif csr_re:
             n_tdo = s._csr_read(raddr)
         elif sel and tck_fall and s.bitcnt >= 9:
-            n_tdo = (s.tdo_sr << 1) & M32
+            if s.skip:
+                n_skip = 0
+            else:
+                n_tdo = (s.tdo_sr << 1) & M32
 
         w = (lambda a: csr_we and waddr == a)
         init = bool(w(I.CSR_CTRL) and (wdata & I.CTRL_INIT))
@@ -242,6 +285,7 @@ class Model:
         n_run = s.run
         n_val, n_oe = s.out_val, s.out_oe
         n_sr, n_cnt = s.sr, s.cnt
+        n_last = s.last_q
         n_err, n_evt = s.err, s.evt
         n_stamp, n_meas = s.stamp, s.meas
         loadA = loadB = None
@@ -284,20 +328,26 @@ class Model:
                     n_sr = (s.sr >> 1) | (smp << 7)
             elif d == I.D_LOAD_TX:
                 if s.tx:
-                    n_sr = s.tx[0]
+                    n_sr = s.tx[0] & 0xFF
+                    n_last = (s.tx[0] >> 8) & 1
                     tx_pop = True
                 else:
                     n_sr = 0xFF
+                    n_last = 0
                     n_err |= I.ERR_TX_UNF
             elif d == I.D_STORE_RX:
                 rx_push = s.sr
+            elif d == I.D_STORE_RX_LAST:
+                rx_push = s.sr | 0x100
             elif d == I.D_XCHG:
                 rx_push = s.sr
                 if s.tx:
-                    n_sr = s.tx[0]
+                    n_sr = s.tx[0] & 0xFF
+                    n_last = (s.tx[0] >> 8) & 1
                     tx_pop = True
                 else:
                     n_sr = 0xFF
+                    n_last = 0
             elif d == I.D_LOAD_CONST:
                 n_sr = cval & 0xFF
             elif d == I.D_LOAD_MEAS:
@@ -452,15 +502,16 @@ class Model:
 
         # FIFOs
         n_tx, n_rx = s.tx, s.rx
-        tx_push = w(I.CSR_TX_FIFO)
-        rx_pop = csr_re and raddr == I.CSR_RX_FIFO
+        tx_push = w(I.CSR_TX_FIFO) or st_push
+        tx_data = (s.shin & 0x1FF) if st_push else (wdata & 0x1FF)
+        rx_pop = (csr_re and raddr == I.CSR_RX_FIFO) or st_pop
         if tx_push or tx_pop:
             n_tx = list(s.tx)
             if tx_pop:
                 n_tx.pop(0)
             if tx_push:
                 if len(s.tx) < I.FIFO_DEPTH:
-                    n_tx.append(wdata & 0xFF)
+                    n_tx.append(tx_data)
                 else:
                     n_err |= I.ERR_TX_OVF
         if rx_push is not None or rx_pop:
@@ -519,6 +570,7 @@ class Model:
             n_runA = n_runB = 0
             n_lateA = n_lateB = 255
             n_cnt = n_sr = 0
+            n_last = 0
             n_stepping = 1 if step_p else 0
 
         # commit 
@@ -527,6 +579,9 @@ class Model:
         s.h_s2, s.h_s1 = s.h_s1, host_in
         s.tck_p = tck
         s.bitcnt, s.shin, s.sh_q, s.tdo_sr = n_bitcnt, n_shin, n_sh_q, n_tdo
+        s.st_tx, s.st_rx, s.st_n = n_st_tx, n_st_rx, n_st_n
+        s.ld_next, s.skip, s.pres_v = n_ld_next, n_skip, n_pres_v
+        s.last_q = n_last
         s.go_q, s.rb_q = n_go_q, n_rb_q
         s.run, s.stepping = n_run, n_stepping
         s.rule_addr, s.rule_lo, s.rule_hi = n_rule_addr, n_rule_lo, n_rule_hi
@@ -580,6 +635,8 @@ class Model:
             t = (False, False, bool(cntz), not cntz)[evt]
         elif src == I.SRC_GO:
             t = bool((seen >> 28) & 1) if evt == I.EVT_RISE else False
+        elif src == I.SRC_TXLAST:
+            t = (False, False, bool(self.last_q), not self.last_q)[evt]
         elif src == I.SRC_TXNE:
             t = (False, False, bool(txne), not txne)[evt]
         elif src == I.SRC_MATCH:

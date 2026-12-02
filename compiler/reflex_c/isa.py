@@ -53,6 +53,7 @@ assert sum(w for _, w in FIELDS.values()) == 64
 # trigger sources (src)
 SRC_NEVER, SRC_ALWAYS, SRC_TMRA, SRC_TMRB = 0, 1, 2, 3
 SRC_CNTZ, SRC_GO, SRC_TXNE, SRC_MATCH = 4, 5, 6, 7
+SRC_TXLAST = 8          # the byte last loaded from the TX FIFO was tagged 'last'
 SRC_PIN0 = 16            # 16..23 = uio[0..7], 24..28 = in[0..4]
 N_PINS = 13              # pin index 0..7 = uio, 8..12 = in / out
 
@@ -67,7 +68,7 @@ TC_NONE, TC_A_ELAPSED, TC_B_ELAPSED, TC_A_RUNNING = 0, 1, 2, 3
 P_NONE, P_LOW, P_HIGH, P_RELEASE, P_TOGGLE, P_DATA, P_NEXT, P_SAMPLE = range(8)
 
 # data ops
-D_NONE, D_SHIFT, D_LOAD_TX, D_STORE_RX, D_XCHG, D_LOAD_CONST, D_LOAD_MEAS = range(7)
+D_NONE, D_SHIFT, D_LOAD_TX, D_STORE_RX, D_XCHG, D_LOAD_CONST, D_LOAD_MEAS, D_STORE_RX_LAST = range(8)
 
 # sample sources (smp_src): 0..12 pins, then constants / data bit
 SMP_ZERO, SMP_ONE, SMP_DATA = 13, 14, 15
@@ -85,6 +86,11 @@ CSR_CTRL, CSR_STATUS, CSR_RULE_ADDR, CSR_RULE_LO, CSR_RULE_HI = 0, 1, 2, 3, 4
 CSR_CONST_ADDR, CSR_CONST_DATA, CSR_TX_FIFO, CSR_RX_FIFO = 5, 6, 7, 8
 CSR_TIMESTAMP, CSR_ERROR, CSR_CHAN_CFG, CSR_MATCH, CSR_ID = 9, 10, 11, 12, 13
 CSR_FILTER = 14          # [12:0] glitch filter on, per input pin (in_idx)
+# streaming frames: first byte, then 10-TCK slots {valid, last, byte} while TMS is low
+STREAM_TX, STREAM_RX, STREAM_DX = 0x8F, 0x0F, 0x90
+STREAM_SLOT = 10
+FIFO_LAST = 1 << 8       # TX_FIFO write: tag the byte as the end of a message
+RX_VALID, RX_LAST = 1 << 8, 1 << 9   # RX_FIFO read
 
 CTRL_RUN, CTRL_INIT, CTRL_STEP, CTRL_GO, CTRL_SRST = 1, 2, 4, 8, 16
 

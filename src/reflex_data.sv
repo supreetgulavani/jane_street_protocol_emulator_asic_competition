@@ -31,9 +31,9 @@ module reflex_data (
 
     // host side of the FIFOs
     input  logic        tx_push,
-    input  logic [7:0]  tx_wdata,
+    input  logic [8:0]  tx_wdata,     // {last, byte}
     input  logic        rx_pop,
-    output logic [8:0]  rx_rdata,     // {valid, byte}
+    output logic [9:0]  rx_rdata,     // {valid, last, byte}
 
     output logic        bit_pre,
     output logic        bit_post,
@@ -43,6 +43,7 @@ module reflex_data (
     output logic        cntz,
     output logic        mtch,
     output logic        txne,
+    output logic        tx_last,      // the byte last loaded from the TX FIFO was tagged last
     output logic [7:0]  sr,
     output logic [7:0]  cnt,
     output logic        tx_empty,
@@ -56,23 +57,28 @@ module reflex_data (
 );
 
 localparam logic [2:0] D_SHIFT = 3'd1, D_LOAD_TX = 3'd2, D_STORE_RX = 3'd3, D_XCHG = 3'd4,
+						D_STORE_RX_LAST = 3'd7,
 						D_LOAD_CONST = 3'd5, D_LOAD_MEAS = 3'd6;
 localparam logic [1:0] C_DEC = 2'd1, C_LOAD8 = 2'd2, C_LOAD_CONST = 2'd3;
 localparam logic [1:0] A_CNTZ = 2'd1, A_SAMPLE = 2'd2, A_MATCH = 2'd3;
 
 // FIFOs
-logic [7:0] tx_mem[0:7];
-logic [7:0] rx_mem[0:7];
+// FIFO entries are {last, byte}: 'last' marks the end of a message, so a
+// program can tell "the host is slow" (FIFO empty) from "the message is over"
+logic [8:0] tx_mem[0:7];
+logic [8:0] rx_mem[0:7];
 logic [2:0] tx_wp, tx_rp, rx_wp, rx_rp;
 logic [3:0] tx_cnt, rx_cnt;
-logic [7:0] tx_head;
+logic [8:0] tx_head;
+logic       last_q, last_n, rx_last;
 
 assign tx_empty = (tx_cnt == 4'd0);
 assign tx_full  = (tx_cnt == 4'd8);
 assign rx_empty = (rx_cnt == 4'd0);
 assign rx_full  = (rx_cnt == 4'd8);
 assign tx_head  = tx_mem[tx_rp];
-assign rx_rdata = rx_empty ? 9'd0 : {1'b1, rx_mem[rx_rp]};
+assign rx_rdata = rx_empty ? 10'd0 : {1'b1, rx_mem[rx_rp]};
+assign tx_last  = last_q;
 assign txne     = ~tx_empty;
 
 // sample bit
@@ -109,21 +115,29 @@ sr_n       = sr;
 do_tx_pop  = 1'b0;
 do_rx_push = 1'b0;
 err_tx_unf = 1'b0;
+last_n     = last_q;
+rx_last    = 1'b0;
 if (exec) begin
 	case (data_op)
 	D_SHIFT:      
 		sr_n = cfg_msb_first ? {sr[6:0], bit_smp} : {bit_smp, sr[7:1]};
 	D_LOAD_TX: begin
-		sr_n       = tx_empty ? 8'hFF : tx_head;
+		sr_n       = tx_empty ? 8'hFF : tx_head[7:0];
 		do_tx_pop  = ~tx_empty;
 		err_tx_unf = tx_empty;
+		last_n     = ~tx_empty & tx_head[8];
 	end
 	D_STORE_RX:   
 		do_rx_push = 1'b1;
+	D_STORE_RX_LAST: begin
+		do_rx_push = 1'b1;
+		rx_last    = 1'b1;
+	end
 	D_XCHG: begin
 		do_rx_push = 1'b1;
-		sr_n       = tx_empty ? 8'hFF : tx_head;
+		sr_n       = tx_empty ? 8'hFF : tx_head[7:0];
 		do_tx_pop  = ~tx_empty;
+		last_n     = ~tx_empty & tx_head[8];
 	end
 	D_LOAD_CONST: 
 		sr_n = cval;
@@ -163,14 +177,17 @@ assign mtch = (((sr ^ cfg_match) & cfg_mask) == 8'd0);
 
 always_ff @(posedge clk) begin
 if (!rst_n) begin
-	sr  <= 8'd0;
-	cnt <= 8'd0;
+	sr     <= 8'd0;
+	cnt    <= 8'd0;
+	last_q <= 1'b0;
 end else if (init) begin
-	sr  <= 8'd0;
-	cnt <= 8'd0;
+	sr     <= 8'd0;
+	cnt    <= 8'd0;
+	last_q <= 1'b0;
 end else begin
-	sr  <= sr_n;
-	cnt <= cnt_n;
+	sr     <= sr_n;
+	cnt    <= cnt_n;
+	last_q <= last_n;
 end
 end
 
@@ -194,8 +211,8 @@ if (!rst_n) begin
 	rx_rp  <= 3'd0;
 	rx_cnt <= 4'd0;
 	for (i = 0; i < 8; i = i + 1) begin
-	tx_mem[i] <= 8'd0;
-	rx_mem[i] <= 8'd0;
+	tx_mem[i] <= 9'd0;
+	rx_mem[i] <= 9'd0;
 	end
 end else begin
 	if (tx_push_ok) begin
@@ -206,7 +223,7 @@ end else begin
 	tx_cnt <= tx_cnt + {3'd0, tx_push_ok} - {3'd0, do_tx_pop};
 
 	if (rx_push_ok) begin
-	rx_mem[rx_wp] <= sr;
+	rx_mem[rx_wp] <= {rx_last, sr};
 	rx_wp         <= rx_wp + 3'd1;
 	end
 	if (rx_pop_ok) rx_rp <= rx_rp + 3'd1;

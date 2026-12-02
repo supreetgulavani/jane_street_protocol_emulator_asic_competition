@@ -161,7 +161,7 @@ comparison could not see them; each fix below came with a test that does.
 | 9 | The harden config could not work (SRAM paths, power) | fixed in `src/config.json`; first harden with it pending |
 | 10 | Pausing a program that waits on a timer hung it on resume | fixed: timers freeze while paused; `pause_freezes_time` |
 | 11 | Periodic timers drifted | fixed with `timer +=`; `deadline_relative_timers_do_not_drift` |
-| 12 | SPI speeds hold only in short bursts (host link and FIFOs) | **open** |
+| 12 | SPI speeds held only in short bursts (host link and FIFOs) | fixed: streaming host frames (10 TCK per byte) and the `last` tag; `test_stream.py`, including 24 bytes at 3.57 MHz in one frame |
 
 ## Next, in order
 

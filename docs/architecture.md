@@ -171,6 +171,28 @@ clock domain exists in the chip.
 
 - write: `{1, addr[6:0], data[31:0]}`, MSB first
 - read: `{0, addr[6:0]}`, then 32 more clocks return the data on TDO
+- stream: one command byte, then 10-TCK slots `{valid, last, byte[7:0]}`,
+  MSB first, for as long as TMS stays low:
+
+| Command | Mode | TDI slots | TDO |
+|---|---|---|---|
+| `0x8F` | TX stream | a valid slot is pushed into the TX FIFO | `tx_full`, live: throttle on it |
+| `0x0F` | RX stream | ignored | the RX FIFO head; popped only once its whole slot has been clocked, so ending the frame never loses a byte |
+| `0x90` | duplex | as TX | as RX |
+
+A stream moves a byte every 10 TCK instead of every 40 or so, which is what
+lets SPI and UART run at full speed for long messages, not just in 8-byte
+bursts. In a duplex stream for an exchange protocol (every TX byte makes one
+RX byte), a host that keeps at most 8 bytes outstanding can never overflow
+either FIFO (`test_stream.py`).
+
+**The `last` tag.** Every FIFO entry carries a `last` bit next to its byte.
+The host sets it on the final byte of a message (TX_FIFO bit 8, or the
+slot's `last` bit). `load_tx` and `xchg` remember it, and the `tx_last`
+trigger tests it, so a program can tell "the message is over" from "the
+host is slow": the SPI controllers keep the chip select low and wait when
+the FIFO runs dry mid-message, and end the frame only after the byte tagged
+last. `store_rx_last` tags a received byte the same way for the host.
 
 | Addr | Register | Notes |
 |---|---|---|
@@ -181,8 +203,8 @@ clock domain exists in the chip.
 | 4 | RULE_DATA_HI | writing stores `{HI, LO}` at RULE_ADDR and increments it |
 | 5 | CONST_ADDR | |
 | 6 | CONST_DATA | write stores and increments; read returns the entry |
-| 7 | TX_FIFO | write pushes a byte |
-| 8 | RX_FIFO | read pops: [8] valid, [7:0] byte |
+| 7 | TX_FIFO | write pushes [7:0] byte, [8] last (end of message) |
+| 8 | RX_FIFO | read pops: [9] last, [8] valid, [7:0] byte |
 | 9 | TIMESTAMP | [31:16] now, [15:0] measured interval |
 | 10 | ERROR | [0] rule-raised, [1] overrun (lost event), [2] TX overflow, [3] TX underflow, [4] RX overflow, [8] EVT. Write 1 to clear |
 | 11 | CHAN_CFG | [7:0] open-drain, [15:8] idle output enable, [28:16] idle value, [31] MSB first |

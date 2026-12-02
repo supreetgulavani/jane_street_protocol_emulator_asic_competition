@@ -42,6 +42,7 @@ and the error.
 | `timer A`, `timer B` | expiry event |
 | `timer A elapsed` / `running` | level |
 | `host_go`, `always`, `tx_ready`, `tx_empty`, `cnt==0`, `cnt!=0`, `match`, `nomatch` | |
+| `tx_last` / `tx_more` | level: the byte last loaded by `load_tx`/`xchg` was / was not tagged last by the host |
 
 | Conditions (`if`) | |
 |---|---|
@@ -52,7 +53,7 @@ and the error.
 |---|---|
 | `drive <pin> 0\|1\|data\|next\|sample`, `release <pin>`, `toggle <pin>` | at most 2 pins per rule |
 | `shift <pin>\|0\|1\|data`, `sample <pin>\|data` | |
-| `load_tx`, `store_rx`, `xchg`, `load <const>`, `load_meas` | one per rule |
+| `load_tx`, `store_rx`, `store_rx_last`, `xchg`, `load <const>`, `load_meas` | one per rule |
 | `cnt = <n>`, `cnt--` | |
 | `timer A\|B = <const>\|meas\|meas/2\|meas*2`, `timer A\|B += <const>` (from the previous deadline: no drift), `stop A\|B`, `capture` | one timer per rule |
 | `event`, `error`, `halt` | flags |

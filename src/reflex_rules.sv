@@ -25,6 +25,7 @@ module reflex_rules (
     input  logic        cntz,
     input  logic        mtch,
     input  logic        txne,
+    input  logic        tx_last,
 
     output logic        fire,
     output logic [1:0]  fire_idx,
@@ -52,14 +53,15 @@ logic [28:0] ev[0:3];
    5 = host go
    6 = tx not empty
    7 = match
+   8 = tx_last (the byte last loaded from the TX FIFO was tagged last)
    16 to 28 = pins
 */
 logic [31:0] v_rise, v_fall, v_high, v_low;
 assign v_rise = {3'b000, seen[12:0], 8'h00,
 				1'b0, 1'b0, seen[28], 1'b0, seen[27], seen[26], 1'b1, 1'b0};
 assign v_fall = {3'b000, seen[25:13], 8'h00, 6'b000000, 1'b1, 1'b0};
-assign v_high = {3'b000, pin_sync, 8'h00, mtch, txne, 1'b0, cntz, ~run_b, ~run_a, 1'b1, 1'b0};
-assign v_low  = {3'b000, ~pin_sync, 8'h00, ~mtch, ~txne, 1'b0, ~cntz, run_b, run_a, 1'b1, 1'b0};
+assign v_high = {3'b000, pin_sync, 7'h00, tx_last, mtch, txne, 1'b0, cntz, ~run_b, ~run_a, 1'b1, 1'b0};
+assign v_low  = {3'b000, ~pin_sync, 7'h00, ~tx_last, ~mtch, ~txne, 1'b0, ~cntz, run_b, run_a, 1'b1, 1'b0};
 
 // the latched event a rule's trigger consumes (bit layout of seen/pend)
 function automatic logic [28:0] ev_rise(input logic [4:0] s);

@@ -39,6 +39,7 @@ that never fires, so unprogrammed slots are harmless.
 | 5 | host go | CTRL.go written | | | |
 | 6 | TX FIFO | | | not empty | empty |
 | 7 | match | | | match | no match |
+| 8 | TX last | | | the byte last loaded from the TX FIFO was tagged last | it was not |
 | 16..28 | pin 0..12 | rising edge | falling edge | level 1 | level 0 |
 
 Edges and timer/host events are *events*: held across busy cycles, shown in
@@ -70,6 +71,7 @@ name the same channel, action 2 wins.
 | 4 | exchange: store to RX and load from TX in one rule (empty TX loads 0xFF, no error) |
 | 5 | load low byte of the constant |
 | 6 | load low byte of the measured interval |
+| 7 | store to RX FIFO, tagged last (end of a message) |
 
 ## Timer ops
 

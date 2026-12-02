@@ -162,9 +162,51 @@ class Bench:
     async def go(self):
         await self.csr_write(I.CSR_CTRL, I.CTRL_RUN | I.CTRL_GO)
 
-    async def tx_push(self, *data):
-        for b in data:
-            await self.csr_write(I.CSR_TX_FIFO, b)
+    async def tx_push(self, *data, last=True):
+        """Push bytes into the TX FIFO. With last=True (the default) the final
+        byte is tagged as the end of a message; last=False leaves the message
+        open, as a host that is still producing it would."""
+        for k, b in enumerate(data):
+            tag = I.FIFO_LAST if (last and k == len(data) - 1) else 0
+            await self.csr_write(I.CSR_TX_FIFO, b | tag)
+
+    async def stream(self, cmd, slots):
+        """One streaming frame: the command byte, then one 10-TCK slot per entry
+        of 'slots'. Each entry is None (an idle slot) or (byte, last). 'slots'
+        may instead be a function: it is given the TDO words so far and returns
+        the next slot, or raises StopIteration to end the frame. Returns,
+        per slot, what TDO carried: the 10-bit {valid, last, byte} word in an
+        RX or duplex stream, and the tx_full level (sampled at the slot's last
+        bit) in a TX stream."""
+        await RisingEdge(self.clk)
+        self._host(tck=0, tms=0)
+        await ClockCycles(self.clk, TCK_HALF)
+        for i in range(7, -1, -1):
+            self._host(tck=0, tdi=(cmd >> i) & 1)
+            await ClockCycles(self.clk, TCK_HALF)
+            self._host(tck=1)
+            await ClockCycles(self.clk, TCK_HALF)
+        out = []
+        source = slots if callable(slots) else iter(slots).__next__
+        while True:
+            try:
+                slot = source(out) if callable(slots) else source()
+            except StopIteration:
+                break
+            word = 0 if slot is None else (0x200 | (0x100 if slot[1] else 0) | (slot[0] & 0xFF))
+            got = 0
+            for i in range(I.STREAM_SLOT - 1, -1, -1):
+                self._host(tck=0, tdi=(word >> i) & 1)
+                await ClockCycles(self.clk, TCK_HALF)
+                got = (got << 1) | (int(self.dut.uo_out.value) & 1)
+                self._host(tck=1)
+                await ClockCycles(self.clk, TCK_HALF)
+            out.append(got & 1 if cmd == I.STREAM_TX else got)
+        self._host(tck=0)
+        await ClockCycles(self.clk, 2)
+        self._host(tms=1)
+        await ClockCycles(self.clk, TCK_HALF)
+        return out
 
     async def rx_pop(self):
         v = await self.csr_read(I.CSR_RX_FIFO)

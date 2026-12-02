@@ -59,6 +59,7 @@ surfer tb.fst
 | `test_core.py` | the engine's own claims: 4-cycle latency, fetch window, lost-event reporting, priority, open-drain enforcement, FIFO errors, halt/step, host registers |
 | `test_uart.py` | UART TX at 3 rates, RX, 3% tolerance, framing error, auto-baud |
 | `test_spi.py` | SPI controller and target, modes 0 to 3, maximum SCLK |
+| `test_stream.py` | streaming host frames (TX, RX, duplex), `tx_full` on TDO, the `last` tag; SPI controller waiting for `last` with a stalled host; 24 bytes at 3.57 MHz in one frame |
 | `test_i2c.py` | I2C controller (write, read, 100/400 kHz, stretching, NACK, arbitration) and target |
 | `test_onewire.py` | 1-Wire reset/presence, write and read slots |
 | `test_pulsewire.py` | the invented protocol at three bit periods |

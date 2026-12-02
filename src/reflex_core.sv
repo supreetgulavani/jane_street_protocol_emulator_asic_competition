@@ -39,8 +39,8 @@ logic        const_we;
 logic [3:0]  const_addr;
 logic [15:0] const_wdata, const_rdata;
 logic        tx_push, rx_pop;
-logic [7:0]  tx_wdata;
-logic [8:0]  rx_rdata;
+logic [8:0]  tx_wdata;     // {last, byte}
+logic [9:0]  rx_rdata;     // {valid, last, byte}
 
 // sequencer
 logic [5:0]  state, nxt_state;
@@ -75,7 +75,7 @@ logic        run_a, run_b, tmr_late;
 
 // data
 logic        bit_pre, bit_post, bit_smp, alt;
-logic        cntz, mtch, txne;
+logic        cntz, mtch, txne, tx_last;
 logic [7:0]  sr, cnt;
 logic        tx_empty, tx_full, rx_empty, rx_full;
 logic        err_tx_ovf, err_tx_unf, err_rx_ovf;
@@ -135,11 +135,11 @@ reflex_mem u_mem(
 assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		cfg_init_val, cfg_msb_first, cfg_match, cfg_mask, h_mem_wen, h_mem_ren,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
-		rx_pop, cfg_filter} = f_host[171:0];
+		rx_pop, cfg_filter} = f_host[172:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
-                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, f_host[191:172]};
+                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, f_host[191:173]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -223,6 +223,7 @@ reflex_rules u_rules (
 	.cntz    (cntz),
 	.mtch    (mtch),
 	.txne    (txne),
+	.tx_last (tx_last),
 	.fire    (fire),
 	.fire_idx(fire_idx),
 	.act     (act),
@@ -314,6 +315,7 @@ reflex_data u_data (
 	.cntz         (cntz),
 	.mtch         (mtch),
 	.txne         (txne),
+	.tx_last      (tx_last),
 	.sr           (sr),
 	.cnt          (cnt),
 	.tx_empty     (tx_empty),

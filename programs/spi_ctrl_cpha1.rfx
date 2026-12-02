@@ -18,6 +18,6 @@ state LEAD:                     # leading edge: bit out
   on timer A: toggle sclk; drive mosi data; timer A = HALF -> TRAIL
 state TRAIL:                    # trailing edge: sample
   on timer A: toggle sclk; shift miso; cnt--; timer A = HALF -> LEAD | cnt==0 -> BYTE
-state BYTE:
-  on timer A if tx_ready: xchg; cnt = 8; timer A = HALF -> LEAD
-  on timer A: store_rx; drive cs 1; event -> IDLE
+state BYTE:                     # see spi_ctrl_cpha0.rfx: ends only after the byte tagged last
+  on tx_last if timer A elapsed: store_rx_last; drive cs 1; event -> IDLE
+  on tx_ready if timer A elapsed: xchg; cnt = 8; timer A = HALF -> LEAD

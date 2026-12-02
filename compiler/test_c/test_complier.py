@@ -190,3 +190,14 @@ def test_glitch_filter_option():
     assert f"{I.LATENCY + I.FILTER_DELAY} cycles" in msg
     bad("pin z = out[1] idle 0 filter\nstate S:\n  on a rise: toggle y\n",
         r"only inputs can be filtered")
+
+
+def test_last_tag_trigger_and_action():
+    img = compile_text("clock 50MHz\npin y = out[0] idle 0\n"
+                       "state S:\n  on tx_ready: load_tx -> T\n"
+                       "state T:\n  on tx_last if timer A elapsed: store_rx_last -> S\n"
+                       "  on tx_more: store_rx -> S\n")
+    w = [I.unpack(x) for x in img.words[4:6]]
+    assert (w[0]["src"], w[0]["evt"], w[0]["tmr_cond"], w[0]["data_op"]) == \
+        (I.SRC_TXLAST, I.EVT_HIGH, I.TC_A_ELAPSED, I.D_STORE_RX_LAST)
+    assert (w[1]["src"], w[1]["evt"]) == (I.SRC_TXLAST, I.EVT_LOW)

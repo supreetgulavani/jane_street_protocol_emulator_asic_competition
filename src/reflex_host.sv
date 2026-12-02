@@ -51,9 +51,9 @@ module reflex_host (
 
     // FIFOs, host side
     output logic        tx_push,
-    output logic [7:0]  tx_wdata,
+    output logic [8:0]  tx_wdata,     // {last, byte}
     output logic        rx_pop,
-    input  logic [8:0]  rx_rdata,
+    input  logic [9:0]  rx_rdata,     // {valid, last, byte}
 
     // status
     input  logic [5:0]  state,
@@ -101,8 +101,39 @@ logic [6:0]  raddr, waddr;
 logic [31:0] wdata;
 logic [31:0] rdata;
 
-assign csr_re = sh_q & (bitcnt == 6'd8) & ~shin[7];
-assign csr_we = sh_q & (bitcnt == 6'd40) & shin[39];
+// STREAMING FRAMES. The first byte of a frame picks the mode, then the frame
+// stays open in 10-TCK slots for as long as TMS is low:
+//   0x8F TX stream   TDI slot {valid, last, byte}: a valid slot is pushed into
+//                    the TX FIFO. TDO shows tx_full, live, for flow control.
+//   0x0F RX stream   TDO slot {valid, last, byte}: the RX FIFO head. It is
+//                    popped only once the host has clocked the whole slot, so
+//                    ending the frame never loses a byte.
+//   0x90 duplex      both at once.
+// Normal 40-bit write and 8+32-bit read frames are unchanged.
+logic       cmd_b, st_tx, st_rx, slot_end, ld_next, skip, pres_v;
+logic [3:0] st_n;
+logic       st_push, st_pop;
+assign cmd_b    = sh_q & (bitcnt == 6'd8);
+assign slot_end = sh_q & (st_tx | st_rx) & (st_n == 4'd9);
+assign st_push  = slot_end & st_tx & shin[9];
+assign st_pop   = slot_end & st_rx & pres_v;
+
+always_ff @(posedge clk) begin
+	if (!rst_n || !sel) begin
+		st_tx <= 1'b0;
+		st_rx <= 1'b0;
+		st_n  <= 4'd0;
+	end else if (cmd_b) begin
+		st_tx <= (shin[7:0] == 8'h8F) | (shin[7:0] == 8'h90);
+		st_rx <= (shin[7:0] == 8'h0F) | (shin[7:0] == 8'h90);
+		st_n  <= 4'd0;
+	end else if (sh_q && (st_tx || st_rx)) begin
+		st_n  <= (st_n == 4'd9) ? 4'd0 : st_n + 4'd1;
+	end
+end
+
+assign csr_re = cmd_b & ~shin[7];
+assign csr_we = sh_q & (bitcnt == 6'd40) & shin[39] & ~st_tx & ~st_rx;
 assign raddr  = shin[6:0];
 assign waddr  = shin[38:32];
 assign wdata  = shin[31:0];
@@ -116,6 +147,9 @@ if (!rst_n) begin
 	shin   <= 40'd0;
 	sh_q   <= 1'b0;
 	tdo_sr <= 32'd0;
+	ld_next <= 1'b0;
+	skip   <= 1'b0;
+	pres_v <= 1'b0;
 end else begin
 	h_s1  <= {tdi, tms, tck};
 	h_s2  <= h_s1;
@@ -129,15 +163,29 @@ end else begin
 	bitcnt <= (bitcnt == 6'd63) ? 6'd63 : bitcnt + 6'd1;
 	end
 
-	if (csr_re) begin
+	// RX streams present the FIFO head at the start of each slot (at the
+	// command, then one cycle after the pop at each slot end) and skip the
+	// shift on the falling edge that follows, as a normal read does.
+	ld_next <= slot_end & st_rx;
+	if (cmd_b && ((shin[7:0] == 8'h0F) || (shin[7:0] == 8'h90))) begin
+	// first slot: the falling edge after the command is skipped anyway
+	// (bitcnt is still 8), exactly as for a normal read
+	tdo_sr <= {rx_rdata, 22'd0};
+	pres_v <= rx_rdata[9];
+	end else if (ld_next) begin
+	tdo_sr <= {rx_rdata, 22'd0};
+	pres_v <= rx_rdata[9];
+	skip   <= 1'b1;
+	end else if (csr_re) begin
 	tdo_sr <= rdata;
 	end else if (sel && tck_fall && (bitcnt >= 6'd9)) begin
-	tdo_sr <= {tdo_sr[30:0], 1'b0};
+	if (skip) skip <= 1'b0;
+	else      tdo_sr <= {tdo_sr[30:0], 1'b0};
 	end
 end
 end
 
-assign tdo = tdo_sr[31];
+assign tdo = (st_tx & ~st_rx) ? tx_full : tdo_sr[31];
 
 // registers
 logic [7:0]  rule_addr;
@@ -181,9 +229,9 @@ assign mem_din  = {wdata, rule_lo};
 assign const_we    = csr_we & (waddr == CSR_CONST_DATA);
 assign const_wdata = wdata[15:0];
 
-assign tx_push  = csr_we & (waddr == CSR_TX_FIFO);
-assign tx_wdata = wdata[7:0];
-assign rx_pop   = csr_re & (raddr == CSR_RX_FIFO);
+assign tx_push  = (csr_we & (waddr == CSR_TX_FIFO)) | st_push;
+assign tx_wdata = st_push ? shin[8:0] : wdata[8:0];      // {last, byte}
+assign rx_pop   = (csr_re & (raddr == CSR_RX_FIFO)) | st_pop;
 
 assign err_any = |err;
 
@@ -272,7 +320,7 @@ case (raddr)
 	CSR_RULE_HI:    rdata = rule_hi;
 	CSR_CONST_ADDR: rdata = {28'd0, const_addr};
 	CSR_CONST_DATA: rdata = {16'd0, const_rdata};
-	CSR_RX_FIFO:    rdata = {23'd0, rx_rdata};
+	CSR_RX_FIFO:    rdata = {22'd0, rx_rdata[8], rx_rdata[9], rx_rdata[7:0]};  // [9] last, [8] valid
 	CSR_TIMESTAMP:  rdata = {now, meas};
 	CSR_ERROR:      rdata = {23'd0, evt, 3'd0, err};
 	CSR_CHAN_CFG:   rdata = {cfg_msb_first, 2'd0, cfg_init_val, cfg_init_oe, cfg_od};

@@ -28,9 +28,9 @@ addrmap reflex_csr {
     reg { field { hw = rw; we; swmod; } data[31:0] = 0; } RULE_DATA_HI @ 0x10;
     reg { field { hw = rw; we; } addr[3:0] = 0; } CONST_ADDR @ 0x14;
     reg { field { hw = rw; we; swmod; } data[15:0] = 0; } CONST_DATA @ 0x18;
-    reg { field { sw = w; swmod; } data[7:0] = 0; } TX_FIFO @ 0x1C;
+    reg { field { sw = w; swmod; } data[7:0] = 0; field { sw = w; } last[8:8] = 0; } TX_FIFO @ 0x1C;
     reg { default sw = r; default hw = w;
-          field { swacc; } data[7:0]; field {} valid[8:8]; } RX_FIFO @ 0x20;
+          field { swacc; } data[7:0]; field {} valid[8:8]; field {} last[9:9]; } RX_FIFO @ 0x20;
     reg { default sw = r; default hw = w;
           field {} meas[15:0]; field {} now[31:16]; } TIMESTAMP @ 0x24;
     reg { default hw = w; default woclr;
