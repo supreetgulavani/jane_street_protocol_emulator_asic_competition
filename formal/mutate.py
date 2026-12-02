@@ -25,7 +25,7 @@ muts={
  "M2 synchronizer one flop short": ("reflex_io.sv", "assign lvl = (s2 & ~cfg_filter) | (fv & cfg_filter);", "assign lvl = (s1 & ~cfg_filter) | (fv & cfg_filter);"),
  "M3 action register loads every cycle (equivalent: must NOT be caught)": ("reflex_rules.sv", "end else if (fire) begin act <= cache[fire_idx][63:15];", "end else if (1'b1) begin act <= cache[fire_idx][63:15];"),
  "M4 priority picks rule 1 over rule 0": ("reflex_rules.sv", "if (hit[0]) fire_idx = 2'd0; else if (hit[1]) fire_idx = 2'd1;", "if (hit[1]) fire_idx = 2'd1; else if (hit[0]) fire_idx = 2'd0;"),
- "M5 events dropped during fetch": ("reflex_io.sv", "pend <= (pend | live) & ~{1'b0, tmr_clr, 26'd0};", "pend <= pend & ~{1'b0, tmr_clr, 26'd0};"),
+ "M5 events dropped during fetch": ("reflex_io.sv", "pend <= (pend | live) & ~{5'd0, tmr_clr, 26'd0};", "pend <= pend & ~{5'd0, tmr_clr, 26'd0};"),
  "M6 fetch one cycle longer": ("reflex_seq.sv", "if (fcnt == 3'd4) phase <= PH_READY;", "if (fcnt == 3'd5) phase <= PH_READY;"),
  "M7 FIFO overflow not reported": ("reflex_data.sv", "assign err_tx_ovf = tx_push & tx_full;", "assign err_tx_ovf = 1'b0;"),
  "M8 open-drain channel driven high": ("reflex_io.sv", "default: out_oe[c] <= ~b;", "default: out_oe[c] <= 1'b1;"),

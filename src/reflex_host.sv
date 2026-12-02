@@ -35,6 +35,15 @@ module reflex_host (
     output logic [7:0]  cfg_mask,
     output logic [12:0] cfg_filter,   // glitch filter on, per input pin
 
+    // serial lane configuration (docs/lane.md)
+    output logic [31:0] lane_cfg,
+    output logic [15:0] lane_period,
+    output logic [31:0] crc_poly,
+    output logic [31:0] crc_init,
+    output logic [31:0] crc_residue,
+    output logic [15:0] lane_sync,
+    input  logic [31:0] crc_value,
+
     // rule memory, host side
     output logic        mem_wen,
     output logic        mem_ren,
@@ -78,7 +87,11 @@ localparam logic [6:0] CSR_CTRL = 7'd0, CSR_STATUS = 7'd1, CSR_RULE_ADDR = 7'd2,
 						CSR_RULE_LO = 7'd3, CSR_RULE_HI = 7'd4, CSR_CONST_ADDR = 7'd5,
 						CSR_CONST_DATA = 7'd6, CSR_TX_FIFO = 7'd7, CSR_RX_FIFO = 7'd8,
 						CSR_TIMESTAMP = 7'd9, CSR_ERROR = 7'd10, CSR_CHAN_CFG = 7'd11,
-						CSR_MATCH = 7'd12, CSR_ID = 7'd13, CSR_FILTER = 7'd14;
+						CSR_MATCH = 7'd12, CSR_ID = 7'd13, CSR_FILTER = 7'd14,
+						// 15 and 16 are the stream commands 0x8F/0x0F and 0x90
+						CSR_LANE_CFG = 7'd17, CSR_LANE_BIT = 7'd18, CSR_CRC_POLY = 7'd19,
+						CSR_CRC_INIT = 7'd20, CSR_CRC_RESIDUE = 7'd21, CSR_LANE_SYNC = 7'd22,
+						CSR_CRC_VALUE = 7'd23;
 localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
 
 //serial front
@@ -251,6 +264,12 @@ if (!rst_n) begin
 	cfg_match     <= 8'd0;
 	cfg_mask      <= 8'd0;
 	cfg_filter    <= 13'd0;
+	lane_cfg      <= 32'd0;
+	lane_period   <= 16'd0;
+	crc_poly      <= 32'd0;
+	crc_init      <= 32'd0;
+	crc_residue   <= 32'd0;
+	lane_sync     <= 16'd0;
 	err           <= 5'd0;
 	evt           <= 1'b0;
 end else begin
@@ -298,6 +317,12 @@ end else begin
 		end
 		CSR_FILTER:
 			cfg_filter <= wdata[12:0];
+		CSR_LANE_CFG:    lane_cfg    <= wdata;
+		CSR_LANE_BIT:    lane_period <= wdata[15:0];
+		CSR_CRC_POLY:    crc_poly    <= wdata;
+		CSR_CRC_INIT:    crc_init    <= wdata;
+		CSR_CRC_RESIDUE: crc_residue <= wdata;
+		CSR_LANE_SYNC:   lane_sync   <= wdata[15:0];
 		default: ;
 	endcase
 	end
@@ -327,6 +352,13 @@ case (raddr)
 	CSR_MATCH:      rdata = {16'd0, cfg_mask, cfg_match};
 	CSR_ID:         rdata = ID_VALUE;
 	CSR_FILTER:     rdata = {19'd0, cfg_filter};
+	CSR_LANE_CFG:   rdata = lane_cfg;
+	CSR_LANE_BIT:   rdata = {16'd0, lane_period};
+	CSR_CRC_POLY:   rdata = crc_poly;
+	CSR_CRC_INIT:   rdata = crc_init;
+	CSR_CRC_RESIDUE: rdata = crc_residue;
+	CSR_LANE_SYNC:  rdata = {16'd0, lane_sync};
+	CSR_CRC_VALUE:  rdata = crc_value;
 	default:        rdata = 32'd0;
 endcase
 end

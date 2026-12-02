@@ -21,7 +21,8 @@ that never fires, so unprogrammed slots are harmless.
 | 41:38 | `tmr_op` | timer op (table below) |
 | 45:42 | `const_idx` | constant table index used by this rule |
 | 51:46 | `next` | next state; when the branch condition holds, `next \| 1` instead |
-| 57:52 | `rsvd` | reserved, zero (freed for review items 9, 10 and 12) |
+| 54:52 | `lane_op` | serial lane operation (`docs/lane.md`) |
+| 57:55 | `rsvd` | reserved, zero (frame buffer and link register, planned) |
 | 59:58 | `alt_cond` | 0 never, 1 counter is zero after this rule, 2 sampled bit is 1, 3 match after this rule |
 | 60 | `f_event` | set EVT |
 | 61 | `f_error` | set the rule error flag (ERROR pin) |
@@ -40,6 +41,9 @@ that never fires, so unprogrammed slots are harmless.
 | 6 | TX FIFO | | | not empty | empty |
 | 7 | match | | | match | no match |
 | 8 | TX last | | | the byte last loaded from the TX FIFO was tagged last | it was not |
+| 9, 10, 11, 12 | lane TX done, RX byte, RX end, error | event | | | |
+| 13 | lane CRC | | | RX CRC equals the residue | it does not |
+| 14 | lane | | | busy | idle |
 | 16..28 | pin 0..12 | rising edge | falling edge | level 1 | level 0 |
 
 Edges and timer/host events are *events*: held across busy cycles, shown in

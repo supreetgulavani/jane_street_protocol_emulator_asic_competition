@@ -60,11 +60,11 @@ logic        fire;
 logic [1:0]  fire_idx;
 logic [63:15] act;
 logic [12:0] snap;
-logic [28:0] keep;
+logic [32:0] keep;
 
 // io
 logic [12:0] pin_sync;
-logic [28:0] seen;
+logic [32:0] seen;
 logic        overrun;
 
 // timers
@@ -76,6 +76,19 @@ logic        run_a, run_b, tmr_late;
 // data
 logic        bit_pre, bit_post, bit_smp, alt;
 logic        cntz, mtch, txne, tx_last;
+
+// serial lane
+logic [31:0] lane_cfg, crc_poly, crc_init, crc_residue, crc_value;
+logic [15:0] lane_period;
+logic [15:0] lane_sync;
+logic        lane_pop, lane_push, lane_own_p, lane_own_n, lane_lvl_p, lane_lvl_n;
+logic [7:0]  lane_byte;
+logic [8:0]  tx_head;
+logic        lane_done, lane_rxb, lane_end, lane_err, lane_crc_ok, lane_busy;
+
+// output flops of reflex_io, before the lane's override
+logic [12:0] io_val;
+logic [7:0]  io_oe;
 logic [7:0]  sr, cnt;
 logic        tx_empty, tx_full, rx_empty, rx_full;
 logic        err_tx_ovf, err_tx_unf, err_rx_ovf;
@@ -85,7 +98,8 @@ logic [3:0] a_p1_ch, a_p2_ch, a_smp_src, a_tmr_op, a_const_idx;
 logic [2:0] a_p1_op, a_p2_op, a_data_op;
 logic [1:0] a_cnt_op, a_alt_cond;
 logic [5:0] a_next;
-logic [5:0] a_rsvd;          // act[57:52], reserved (review items 9, 10, 12)
+logic [2:0] a_lane_op;       // act[54:52]: serial lane operation
+logic [2:0] a_rsvd;          // act[57:55], reserved (frame buffer, link register)
 logic       a_f_event, a_f_error, a_f_halt, a_f_alt_only;
 
 assign a_p1_ch      = act[18:15];
@@ -98,7 +112,8 @@ assign a_cnt_op     = act[37:36];
 assign a_tmr_op     = act[41:38];
 assign a_const_idx  = act[45:42];
 assign a_next       = act[51:46];
-assign a_rsvd       = act[57:52];
+assign a_lane_op    = act[54:52];
+assign a_rsvd       = act[57:55];
 assign a_alt_cond   = act[59:58];
 assign a_f_event    = act[60];
 assign a_f_error    = act[61];
@@ -133,15 +148,16 @@ reflex_mem u_mem(
 `ifdef FORMAL_NO_HOST
 // Proof builds cut the host port out: every signal it drives may take any
 // value in any cycle. What is proven then holds for every possible host.
-(* anyseq *) logic [191:0] f_host;
+(* anyseq *) logic [383:0] f_host;
 assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		cfg_init_val, cfg_msb_first, cfg_match, cfg_mask, h_mem_wen, h_mem_ren,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
-		rx_pop, cfg_filter} = f_host[172:0];
+		rx_pop, cfg_filter, lane_cfg, lane_period, crc_poly, crc_init, crc_residue,
+		lane_sync} = f_host[332:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
-                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, f_host[191:173]};
+                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, crc_value, f_host[383:333]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -163,6 +179,13 @@ reflex_host u_host (
 	.cfg_match    (cfg_match),
 	.cfg_mask     (cfg_mask),
 	.cfg_filter   (cfg_filter),
+	.lane_cfg     (lane_cfg),
+	.lane_period  (lane_period),
+	.crc_poly     (crc_poly),
+	.crc_init     (crc_init),
+	.crc_residue  (crc_residue),
+	.lane_sync    (lane_sync),
+	.crc_value    (crc_value),
 	.mem_wen      (h_mem_wen),
 	.mem_ren      (h_mem_ren),
 	.mem_addr     (h_mem_addr),
@@ -226,6 +249,8 @@ reflex_rules u_rules (
 	.mtch    (mtch),
 	.txne    (txne),
 	.tx_last (tx_last),
+	.lane_crc_ok(lane_crc_ok),
+	.lane_busy(lane_busy),
 	.fire    (fire),
 	.fire_idx(fire_idx),
 	.act     (act),
@@ -248,6 +273,7 @@ reflex_io u_io (
 	.go_evt      (go_evt),
 	.tmr_clr     (tmr_clr),
       .keep        (keep),
+	.lane_evt    ({lane_err, lane_end, lane_rxb, lane_done}),
 	.pin_sync       (pin_sync),
 	.seen        (seen),
 	.overrun     (overrun),
@@ -263,9 +289,56 @@ reflex_io u_io (
 	.cfg_filter  (cfg_filter),
 	.cfg_init_oe (cfg_init_oe),
 	.cfg_init_val(cfg_init_val),
-	.out_val     (out_val),
-	.out_oe      (out_oe)
+	.out_val     (io_val),
+	.out_oe      (io_oe)
 );
+
+reflex_lane u_lane (
+	.clk      (clk),
+	.rst_n    (rst_n),
+	.init     (init),
+	.cfg      (lane_cfg),
+	.period   (lane_period),
+	.poly     (crc_poly),
+	.crc_init (crc_init),
+	.residue  (crc_residue),
+	.sync     (lane_sync),
+	.exec     (exec),
+	.op       (a_lane_op),
+	.tx_empty (tx_empty),
+	.tx_head  (tx_head),
+	.tx_pop   (lane_pop),
+	.rx_push  (lane_push),
+	.rx_byte  (lane_byte),
+	.pin_lvl  (pin_sync),
+	.own_p    (lane_own_p),
+	.own_n    (lane_own_n),
+	.lvl_p    (lane_lvl_p),
+	.lvl_n    (lane_lvl_n),
+	.ev_done  (lane_done),
+	.ev_byte  (lane_rxb),
+	.ev_end   (lane_end),
+	.ev_err   (lane_err),
+	.crc_ok   (lane_crc_ok),
+	.busy     (lane_busy),
+	.crc_value(crc_value)
+);
+
+// PADS: while the lane transmits, it drives its channels (lane_cfg[11:8]
+// and [15:12]) instead of the output flops. On an open-drain channel it can
+// only pull low or let go, like any rule.
+genvar pc;
+generate
+for (pc = 0; pc < 13; pc++) begin : g_pad
+	logic own, lv;
+	assign own = (lane_own_p && lane_cfg[11:8] == pc) || (lane_own_n && lane_cfg[15:12] == pc);
+	assign lv  = (lane_own_p && lane_cfg[11:8] == pc) ? lane_lvl_p : lane_lvl_n;
+	assign out_val[pc] = own ? lv : io_val[pc];
+	if (pc < 8) begin : g_oe
+		assign out_oe[pc] = own ? (cfg_od[pc] ? ~lv : 1'b1) : io_oe[pc];
+	end
+end
+endgenerate
 
 reflex_timer u_timer (
 	.clk        (clk),
@@ -309,6 +382,10 @@ reflex_data u_data (
 	.tx_push      (tx_push),
 	.tx_wdata     (tx_wdata),
 	.rx_pop       (rx_pop),
+	.lane_pop     (lane_pop),
+	.lane_push    (lane_push),
+	.lane_byte    (lane_byte),
+	.tx_head      (tx_head),
 	.rx_rdata     (rx_rdata),
 	.bit_pre      (bit_pre),
 	.bit_post     (bit_post),
@@ -345,11 +422,14 @@ initial assume (!rst_n);
 // open-drain or glitch filter configuration while the engine is running.
 logic [7:0]  f_od_q;
 logic [12:0] f_filt_q;
+logic [31:0] f_lane_q;
 always_ff @(posedge clk) begin
 	f_od_q   <= cfg_od;
 	f_filt_q <= cfg_filter;
+	f_lane_q <= lane_cfg;
 	if (rst_n && f_age != 4'd0) assume (cfg_od == f_od_q);
 	if (rst_n && f_age != 4'd0) assume (cfg_filter == f_filt_q);
+	if (rst_n && f_age != 4'd0) assume (lane_cfg == f_lane_q);
 end
 
 // ===================================================================
@@ -383,6 +463,8 @@ end
 
 logic f_rule_ok, f_edge, f_trig;
 assign f_rule_ok = !cfg_filter[f_p]                              // unfiltered pin
+				&& !(lane_cfg[16] && lane_cfg[11:8] == f_c)       // channel not routed
+				&& !(lane_cfg[17] && lane_cfg[15:12] == f_c)      // to the lane
 				&& (f_cache0[4:0] == 5'd16 + {1'b0, f_p})        // src = pin f_p
 				&& (f_cache0[6:5] == {1'b0, f_fall})            // rise / fall
 				&& !f_cache0[7] && (f_cache0[14:13] == 2'd0)    // no conditions

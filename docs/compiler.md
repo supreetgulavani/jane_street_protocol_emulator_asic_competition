@@ -43,6 +43,8 @@ and the error.
 | `timer A elapsed` / `running` | level |
 | `host_go`, `always`, `tx_ready`, `tx_empty`, `cnt==0`, `cnt!=0`, `match`, `nomatch` | |
 | `tx_last` / `tx_more` | level: the byte last loaded by `load_tx`/`xchg` was / was not tagged last by the host |
+| `lane done`, `lane byte`, `lane end`, `lane error` | serial lane events (`docs/lane.md`) |
+| `crc ok` / `crc bad`, `lane busy` / `lane idle` | serial lane levels |
 
 | Conditions (`if`) | |
 |---|---|
@@ -56,6 +58,7 @@ and the error.
 | `load_tx`, `store_rx`, `store_rx_last`, `xchg`, `load <const>`, `load_meas` | one per rule |
 | `cnt = <n>`, `cnt--` | |
 | `timer A\|B = <const>\|meas\|meas/2\|meas*2`, `timer A\|B += <const>` (from the previous deadline: no drift), `stop A\|B`, `capture` | one timer per rule |
+| `lane tx`, `lane tx_crc`, `lane abort`, `lane rx`, `lane rx_stop`, `crc reset` | one per rule; needs a `lane` line |
 | `event`, `error`, `halt` | flags |
 
 **Branch:** `| cnt==0 -> S`, `| cnt!=0 -> S`, `| sample==1 -> S`,

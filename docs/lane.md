@@ -1,0 +1,145 @@
+# Serial lane: design proposal (review item 9, revised)
+
+**Status: lane core built and tested (2 Dec 2026)**: `src/reflex_lane.sv`, the
+reference model, the compiler's `lane` line, and `test/test_lane.py` (USB-,
+Ethernet- and CAN-style frames, loopback plus independent decoders). Still to
+do: the frame buffer, the 60 MHz switch for real programs, the USB device and
+10BASE-T programs, pass-through and the link register.
+
+## Why
+
+The competition's stretch goals are low-speed USB and 10 Mbit Ethernet, and
+CAN is on its list. None of them can be done by rules alone: they need work on
+every bit (line coding, bit stuffing, a CRC) faster or more regularly than a
+rule can fire, and Ethernet frames are longer than the FIFOs. The lane is a
+small bit-serial engine beside the rule engine: the rules decide *what* and
+*when* (frame structure, handshakes, timeouts, which packet to answer), the
+lane does *every bit*.
+
+| Protocol | Bit time | Line code | Stuffing | CRC | Frame |
+|---|---|---|---|---|---|
+| USB low-speed | 1.5 Mbit/s: 40 cycles at 60 MHz | NRZI (0 toggles), differential D+/D- | a 0 after six 1s | CRC5 tokens, CRC16 data, LSB first, inverted | up to 8 data bytes + PID + CRC |
+| 10BASE-T | 10 Mbit/s: half-bit 3 cycles at 60 MHz | Manchester, differential TD+/TD- | none | CRC32, LSB first, inverted | 64 to 1518 bytes |
+| CAN 2.0A | up to 1 Mbit/s | NRZ, open drain | complement after 5 equal bits | CRC15, MSB first | up to 8 data bytes |
+
+## Decisions this proposal needs
+
+1. **Clock 60 MHz.** The organizers allow it. 10BASE-T's half-bit is 2.5
+   cycles at 50 MHz, which no counter can make; at 60 MHz it is 3. The first
+   harden has 11.2 ns of slow-corner slack at 20 ns, so 16.7 ns leaves about
+   8 ns. Programs say `clock 60MHz`; the compiler converts every time.
+2. **A second SRAM macro, 1024x8** (`RM_IHPSG13_1P_1024x8_c2_bm_bist`,
+   146.88 x 336.46 um) as the lane's frame buffer, in the empty right half of
+   the tile. Ethernet runs at 1.25 MB/s, more than the host link (about
+   0.75 MB/s streaming) and much more than an 8-byte FIFO can absorb, so a
+   frame is staged in memory: the host writes it beforehand, the lane sends
+   it; the lane receives into it, the host reads it afterwards. 1 KB holds
+   every frame up to 1024 bytes (ARP, ICMP echo, small UDP), not a full
+   1518-byte frame. Same macro family (c2) as the rule memory, so the power
+   scheme should carry over; the 13 Dec smoke harden checks it.
+3. **Wide fetch (item 8) is dropped** to make time.
+
+## Block
+
+```
+            +------------------------ lane -------------------------+
+ TX FIFO -->|                                                       |
+ frame buf->| byte -> shift (LSB/MSB) -> stuff -> line code -> pins  |--> tx_p, tx_n
+            |           \-> CRC (bit-serial, up to 32) -/           |
+            |                                                       |
+ RX FIFO <--| byte <- shift <- unstuff <- decode <- bit clock <- pin |<-- rx
+ frame buf<-|           \-> CRC check (residue)                     |
+            +-------------------------------------------------------+
+                 ^ ops from the executing rule      | events to the matcher
+```
+
+- **Bit timer:** cycles per bit (per half-bit in Manchester), 16 bits.
+- **TX:** takes bytes from the TX FIFO or the frame buffer, shifts them out
+  LSB or MSB first, inserts stuff bits, line-codes them onto one pin or a
+  complementary pair, and can append the CRC (optionally inverted) at the end.
+- **RX:** samples one pin; NRZ and NRZI re-align the bit clock on every edge;
+  Manchester decodes from the spacing of edges (short = half a bit, long = a
+  whole bit), which works at 6 samples per bit. Removes stuff bits, assembles
+  bytes into the RX FIFO or the frame buffer, keeps the CRC, flags a stuffing
+  error, and counts bytes.
+- **CRC:** one bit-serial LFSR, width 5 to 32, polynomial, initial value,
+  bit order and output inversion set by the host. Covers CRC5, CRC15, CRC16,
+  CRC32. RX checks the residue.
+
+## How rules use it
+
+The 6 rule bits freed by the re-encoding (57:52) become:
+
+| Bits | Field | Values |
+|---|---|---|
+| 54:52 | `lane_op` | **built:** 0 none, 1 TX (`lane tx`), 2 TX with CRC appended (`lane tx_crc`), 3 abort (`lane abort`), 4 RX (`lane rx`), 5 RX stop (`lane rx_stop`), 6 CRC reset (`crc reset`), 7 free (pass-through, item 12) |
+| 57:55 | `rsvd` | planned: frame pointer and memory ops (2 bits), link register call (1 bit) |
+
+TX takes bytes from the TX FIFO until it has sent the byte tagged `last`,
+then appends the CRC (with `lane tx_crc`) and the end pattern. A TX FIFO that
+runs dry mid-frame stops the lane with an error event. While the lane uses a
+FIFO, rules must not `load_tx`/`xchg`/`store_rx`: the lane has priority.
+
+New trigger sources, in free codes 9 to 15:
+
+| `src` | Trigger | Event / level |
+|---|---|---|
+| 9 | `lane done` | TX finished (data, CRC, end pattern) |
+| 10 | `lane byte` | RX pushed a byte into the RX FIFO |
+| 11 | `lane end` | RX: Manchester line went idle, frame over (RX stops) |
+| 12 | `lane error` | TX underrun, RX stuffing error or Manchester violation |
+| 13 | `crc ok` / `crc bad` | level: RX CRC equals the residue |
+| 14 | `lane busy` / `lane idle` | level |
+
+Registers (15 and 16 are the stream commands):
+
+| Addr | Register | Fields |
+|---|---|---|
+| 17 | LANE_CFG | [1:0] code (0 NRZ, 1 NRZI, 2 Manchester), [3:2] stuffing (0 none, 1 a 0 after N ones, 2 the complement after N equal bits), [6:4] N, [7] LSB first, [11:8] TX channel p, [15:12] TX channel n (driven inverted), [16] p on, [17] n on, [21:18] RX pin, [23:22] end (0 none, 1 USB SE0 SE0 J, 2 six slots at 1), [29:24] CRC width, [30] CRC reflected, [31] CRC sent inverted |
+| 18 | LANE_BIT | [15:0] cycles per bit (per half-bit in Manchester) |
+| 19, 20, 21 | CRC_POLY, CRC_INIT, CRC_RESIDUE | 32 bits each |
+| 22 | LANE_SYNC | [7:0] sync byte, [8] RX hunts for it, [12:9] TX and [15:13] RX bytes at the start not covered by the CRC |
+| 23 | CRC_VALUE | read: the RX CRC |
+
+The compiler writes all of these from one line, for example
+
+    lane code nrzi rate 1.5MHz stuff ones 6 order lsb tx dm dp rx dp crc 16 poly 0xA001 init 0xFFFF residue 0xB001 reflect invert sync 0x80 skip 2 1 end usb
+
+A note found while testing: Icarus shares a function's variables between
+the processes that call it, so the TX and RX CRC steps are two separate
+functions; with one shared function, a cycle in which both stepped froze the
+simulator in a zero-time loop.
+
+## What each protocol then looks like
+
+- **10BASE-T TX:** host writes preamble, SFD and frame into the buffer and
+  sets the length; one rule starts the lane (Manchester, CRC32 appended,
+  inverted) and a second one, on TX done, drives the idle pulse and returns.
+  **Link pulses** (100 ns every 16 ms) are plain rules and timers.
+  **RX:** a rule starts RX on carrier; the lane hunts for the SFD, fills the
+  buffer, checks the FCS; the rule raises EVT for the host.
+- **USB low-speed device:** RX is always armed; on end of packet the rules
+  look at the PID (via the RX FIFO head into `sr` and `match`) and answer
+  within the turnaround window from a packet the host pre-staged in the
+  buffer (a DATA packet), or with a fixed handshake (ACK / NAK), all without
+  the host in the loop. The host handles enumeration at its own pace,
+  because the USB host retries on NAK.
+- **CAN:** NRZ, open drain, CRC15, stuffing after 5 equal bits; arbitration
+  by comparing the pin with the bit just sent (a rule with a qualifier).
+
+## Verification
+
+Same as everything else: the reference model gets the lane too (lockstep on
+every clock edge); bus models for a USB host and a 10BASE-T receiver and
+transmitter in `test/models`; CRCs checked against Python's `binascii` and
+the standards' test vectors; formal lemmas for stuffing (never more than N
+equal bits on the wire) and the CRC (matches the reference LFSR).
+
+## Plan
+
+| When | What |
+|---|---|
+| 2 to 6 Dec | lane core (timer, shift, line code, stuffing, CRC), FIFO source; model; loopback tests |
+| 7 to 13 Dec | frame buffer macro; 60 MHz; 10BASE-T TX, link pulses, RX; smoke harden with both macros at 13 Dec |
+| 14 to 22 Dec | USB low-speed device (enumeration against a host model); pass-through (item 12); link register (item 10). **RTL freeze 22 Dec** |
+| after the freeze | JTAG, SWD, PS/2, CAN programs; FPGA (Nexys A7-100T); write-up |

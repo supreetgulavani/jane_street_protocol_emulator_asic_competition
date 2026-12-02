@@ -78,6 +78,7 @@ class Image:
         self.const_names = []
         self.cfg = 0
         self.filter = 0          # FILTER register: glitch filter per input pin
+        self.lane_writes = []    # (csr, data) for the serial lane, if the program has one
         self.match = 0
         self.mask = 0
         self.states = []         # State objects (for listing / tests)
@@ -91,6 +92,7 @@ class Image:
         w = [(I.CSR_CTRL, I.CTRL_SRST),
              (I.CSR_CHAN_CFG, self.cfg),
              (I.CSR_FILTER, self.filter),
+             *self.lane_writes,
              (I.CSR_MATCH, self.match | (self.mask << 8))]
         if self.consts:
             w.append((I.CSR_CONST_ADDR, 0))
@@ -117,7 +119,10 @@ class Image:
 
     def pdl(self, run=True):
         names = {I.CSR_CTRL: "CTRL", I.CSR_CHAN_CFG: "CHAN_CFG", I.CSR_MATCH: "MATCH",
-                 I.CSR_FILTER: "FILTER",
+                 I.CSR_FILTER: "FILTER", I.CSR_LANE_CFG: "LANE_CFG",
+                 I.CSR_LANE_BIT: "LANE_BIT", I.CSR_CRC_POLY: "CRC_POLY",
+                 I.CSR_CRC_INIT: "CRC_INIT", I.CSR_CRC_RESIDUE: "CRC_RESIDUE",
+                 I.CSR_LANE_SYNC: "LANE_SYNC",
                  I.CSR_CONST_ADDR: "CONST_ADDR", I.CSR_CONST_DATA: "CONST_DATA",
                  I.CSR_RULE_ADDR: "RULE_ADDR", I.CSR_RULE_LO: "RULE_DATA_LO",
                  I.CSR_RULE_HI: "RULE_DATA_HI"}
@@ -232,6 +237,7 @@ class _Compiler:
         self.states = []
         self.warnings = []
         self.timing = []
+        self.lane = None         # the 'lane' line, parsed
         self.line = 0
 
     # ------------------------------------------------------------ helpers
@@ -324,6 +330,8 @@ class _Compiler:
                 if a is None or k is None or not (0 <= a <= 255 and 0 <= k <= 255):
                     self.err("match and mask must be byte values")
                 self.match, self.mask = a, k
+            elif s.startswith("lane ") or s == "lane":
+                self.parse_lane(s[4:].split())
             elif m := re.fullmatch(r"state\s+(\w+)\s*:", s):
                 if any(st.name == m.group(1) for st in self.states):
                     self.err(f"state '{m.group(1)}' defined twice")
@@ -340,6 +348,114 @@ class _Compiler:
             self.err("missing 'clock' declaration")
         if not self.states:
             self.err("program has no states")
+
+    def parse_lane(self, toks):
+        """lane code nrz|nrzi|manchester rate <f> [stuff ones|equal <n>]
+        [order lsb|msb] [tx <pin> [<pin>]] [rx <pin>] [crc <w> poly <x>
+        [init <x>] [residue <x>] [reflect] [invert]] [sync <x>]
+        [end none|usb|hold]   (docs/lane.md)"""
+        if self.lane is not None:
+            self.err("only one 'lane' line per program")
+        L = dict(code=None, rate=None, stuff=0, stuff_n=0, lsb=1, tx=[], rx=None,
+                 crc_w=0, poly=0, init=0, residue=0, refl=0, inv=0, sync=None, end=0,
+                 skip_tx=0, skip_rx=0)
+        i = 0
+
+        def take(what):
+            nonlocal i
+            i += 1
+            if i >= len(toks):
+                self.err(f"lane: '{what}' needs a value")
+            return toks[i]
+
+        def num(tok, what):
+            v = _parse_int(tok)
+            if v is None or not 0 <= v <= 0xFFFFFFFF:
+                self.err(f"lane: {what} must be a number, got '{tok}'")
+            return v
+        while i < len(toks):
+            t = toks[i]
+            if t == "code":
+                c = take("code")
+                codes = {"nrz": I.LC_NRZ, "nrzi": I.LC_NRZI, "manchester": I.LC_MAN}
+                if c not in codes:
+                    self.err("lane: code must be nrz, nrzi or manchester")
+                L["code"] = codes[c]
+            elif t == "rate":
+                L["rate"] = take("rate")
+            elif t == "stuff":
+                kind = take("stuff")
+                if kind == "none":
+                    L["stuff"] = I.LS_NONE
+                else:
+                    if kind not in ("ones", "equal"):
+                        self.err("lane: stuff must be none, 'ones <n>' or 'equal <n>'")
+                    L["stuff"] = I.LS_ONES if kind == "ones" else I.LS_EQUAL
+                    L["stuff_n"] = num(take("stuff"), "stuff run length")
+                    if not 1 <= L["stuff_n"] <= 7:
+                        self.err("lane: stuff run length must be 1 to 7")
+            elif t == "order":
+                o = take("order")
+                if o not in ("lsb", "msb"):
+                    self.err("lane: order must be lsb or msb")
+                L["lsb"] = 1 if o == "lsb" else 0
+            elif t == "tx":
+                while i + 1 < len(toks) and toks[i + 1] in self.pins and len(L["tx"]) < 2:
+                    i += 1
+                    L["tx"].append(self.pin(toks[i]))
+                if not L["tx"]:
+                    self.err("lane: tx needs one or two pins")
+            elif t == "rx":
+                L["rx"] = self.pin(take("rx"))
+            elif t == "crc":
+                L["crc_w"] = num(take("crc"), "CRC width")
+                if not 1 <= L["crc_w"] <= 32:
+                    self.err("lane: CRC width must be 1 to 32")
+            elif t in ("poly", "init", "residue"):
+                L[t] = num(take(t), f"CRC {t}")
+            elif t == "skip":
+                L["skip_tx"] = num(take("skip"), "TX CRC skip")
+                L["skip_rx"] = num(take("skip"), "RX CRC skip")
+                if L["skip_tx"] > 15 or L["skip_rx"] > 7:
+                    self.err("lane: skip is at most 15 bytes (TX) and 7 bytes (RX)")
+            elif t == "reflect":
+                L["refl"] = 1
+            elif t == "invert":
+                L["inv"] = 1
+            elif t == "sync":
+                L["sync"] = num(take("sync"), "sync byte") & 0xFF
+            elif t == "end":
+                e = take("end")
+                ends = {"none": I.LE_NONE, "usb": I.LE_USB, "hold": I.LE_HOLD}
+                if e not in ends:
+                    self.err("lane: end must be none, usb or hold")
+                L["end"] = ends[e]
+            else:
+                self.err(f"lane: unknown option '{t}'")
+            i += 1
+        if L["code"] is None or L["rate"] is None:
+            self.err("lane: needs 'code' and 'rate'")
+        t = _parse_time(L["rate"])
+        if t is None:
+            self.err(f"lane: cannot understand rate '{L['rate']}'")
+        slot = t / 2 if L["code"] == I.LC_MAN else t
+        cyc = slot * self.clock_hz
+        period = round(cyc)
+        if period < 2 or abs(cyc - period) > 0.01 * cyc:
+            self.err(f"lane: rate {L['rate']} needs {cyc:g} cycles per "
+                     f"{'half-bit' if L['code'] == I.LC_MAN else 'bit'} at "
+                     f"{self.clock_hz / 1e6:g} MHz; it must be a whole number, at least 2")
+        if period > 0xFFFF:
+            self.err(f"lane: rate {L['rate']} is too slow ({period} cycles per bit)")
+        L["period"] = period
+        for p in L["tx"]:
+            if p.kind == "in":
+                self.err(f"lane: '{p.name}' is an input and cannot transmit")
+        if L["rx"] is not None and L["rx"].kind == "out":
+            self.err(f"lane: '{L['rx'].name}' is a dedicated output and cannot receive")
+        self.lane = L
+        self.timing.append(f"lane rate {L['rate']} -> {period} cycles per "
+                           f"{'half-bit' if L['code'] == I.LC_MAN else 'bit'}")
 
     def parse_pin(self, name, kind, idx, opts):
         if name in self.pins:
@@ -388,7 +504,7 @@ class _Compiler:
         head, body = s[3:].split(":", 1)
         f = dict(src=0, evt=0, qual_en=0, qual_src=0, qual_lvl=0, tmr_cond=0,
                  p1_ch=0, p1_op=0, p2_ch=0, p2_op=0, data_op=0, smp_src=0,
-                 cnt_op=0, tmr_op=0, const_idx=0, alt_cond=0,
+                 cnt_op=0, tmr_op=0, const_idx=0, alt_cond=0, lane_op=0,
                  f_event=0, f_error=0, f_halt=0, f_alt_only=0)
         r.f = f
 
@@ -490,6 +606,10 @@ class _Compiler:
             "tx_ready": (I.SRC_TXNE, I.EVT_HIGH), "tx_empty": (I.SRC_TXNE, I.EVT_LOW),
             "match": (I.SRC_MATCH, I.EVT_HIGH), "nomatch": (I.SRC_MATCH, I.EVT_LOW),
             "tx_last": (I.SRC_TXLAST, I.EVT_HIGH), "tx_more": (I.SRC_TXLAST, I.EVT_LOW),
+            "lanedone": (I.SRC_LANE_DONE, I.EVT_RISE), "lanebyte": (I.SRC_LANE_BYTE, I.EVT_RISE),
+            "laneend": (I.SRC_LANE_END, I.EVT_RISE), "laneerror": (I.SRC_LANE_ERR, I.EVT_RISE),
+            "crcok": (I.SRC_CRC_OK, I.EVT_HIGH), "crcbad": (I.SRC_CRC_OK, I.EVT_LOW),
+            "lanebusy": (I.SRC_LANE_BUSY, I.EVT_HIGH), "laneidle": (I.SRC_LANE_BUSY, I.EVT_LOW),
         }
         key = t.replace(" ", "")
         if key in simple:
@@ -638,6 +758,11 @@ class _Compiler:
         if m := re.fullmatch(r"sample\s+(\w+)", a):
             smp.append(smp_of(m.group(1)))
             return
+        lane_ops = {"lane tx": I.L_TX, "lane tx_crc": I.L_TX_CRC, "lane abort": I.L_ABORT,
+                    "lane rx": I.L_RX, "lane rx_stop": I.L_RX_STOP, "crc reset": I.L_CRC_RESET}
+        if " ".join(a.split()) in lane_ops:
+            set_once("lane_op", lane_ops[" ".join(a.split())], "lane operation")
+            return
         simple = {"load_tx": I.D_LOAD_TX, "store_rx": I.D_STORE_RX, "xchg": I.D_XCHG,
                   "load_meas": I.D_LOAD_MEAS, "store_rx_last": I.D_STORE_RX_LAST}
         if a in simple:
@@ -776,6 +901,12 @@ class _Compiler:
                         self.err(f"unknown state '{nm}'", r.line)
 
         self.state_num = self.allocate_states()
+        if self.lane is None:
+            for st in self.states:
+                for r in st.rules:
+                    if r.f.get("lane_op") or I.SRC_LANE_DONE <= r.f["src"] <= I.SRC_LANE_BUSY:
+                        self.err("this rule uses the serial lane, but the program has no "
+                                 "'lane' line to configure it", r.line)
 
         # reachability from state 0
         seen, todo = {0}, [0]
@@ -945,6 +1076,21 @@ class _Compiler:
                     val |= bit
         img.cfg = I.cfg_word(od, oe, val, self.msb_first)
         img.filter = sum(1 << p.in_idx for p in self.pins.values() if p.filter)
+        if self.lane is not None:
+            L = self.lane
+            tx = L["tx"]
+            cfg = I.lane_cfg_word(
+                code=L["code"], stuff=L["stuff"], stuff_n=L["stuff_n"], lsb=L["lsb"],
+                ch_p=tx[0].out_idx if tx else 0, ch_n=tx[1].out_idx if len(tx) > 1 else 0,
+                p_en=1 if tx else 0, n_en=1 if len(tx) > 1 else 0,
+                rx_pin=L["rx"].in_idx if L["rx"] is not None else 0, end=L["end"],
+                crc_width=L["crc_w"], crc_refl=L["refl"], crc_inv=L["inv"])
+            img.lane_writes = [
+                (I.CSR_LANE_CFG, cfg), (I.CSR_LANE_BIT, L["period"]),
+                (I.CSR_CRC_POLY, L["poly"]), (I.CSR_CRC_INIT, L["init"]),
+                (I.CSR_CRC_RESIDUE, L["residue"]),
+                (I.CSR_LANE_SYNC, ((0x100 | L["sync"]) if L["sync"] is not None else 0)
+                 | (L["skip_tx"] << 9) | (L["skip_rx"] << 13))]
         img.warnings = self.warnings
         img.timing = self.timing
         return img

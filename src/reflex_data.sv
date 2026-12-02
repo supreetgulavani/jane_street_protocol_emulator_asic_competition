@@ -33,6 +33,13 @@ module reflex_data (
     input  logic        tx_push,
     input  logic [8:0]  tx_wdata,     // {last, byte}
     input  logic        rx_pop,
+    // the serial lane's side of the FIFOs. While the lane transmits from the
+    // TX FIFO (or receives into the RX FIFO), rules must not load_tx / xchg
+    // (store_rx): the lane has priority and the rule's access is dropped.
+    input  logic        lane_pop,
+    input  logic        lane_push,
+    input  logic [7:0]  lane_byte,
+    output logic [8:0]  tx_head,      // the TX FIFO's oldest entry {last, byte}
     output logic [9:0]  rx_rdata,     // {valid, last, byte}
 
     output logic        bit_pre,
@@ -69,7 +76,6 @@ logic [8:0] tx_mem[0:7];
 logic [8:0] rx_mem[0:7];
 logic [2:0] tx_wp, tx_rp, rx_wp, rx_rp;
 logic [3:0] tx_cnt, rx_cnt;
-logic [8:0] tx_head;
 logic       last_q, last_n, rx_last;
 
 assign tx_empty = (tx_cnt == 4'd0);
@@ -192,14 +198,18 @@ end
 end
 
 // FIFO state
-logic tx_push_ok, rx_push_ok, rx_pop_ok;
+logic tx_push_ok, rx_push_ok, rx_pop_ok, tx_pop_any, rx_push_any;
+logic [8:0] rx_in;
+assign tx_pop_any  = lane_pop | (do_tx_pop & ~lane_pop);
+assign rx_push_any = lane_push | do_rx_push;
+assign rx_in       = lane_push ? {1'b0, lane_byte} : {rx_last, sr};
 
 assign tx_push_ok = tx_push & ~tx_full;
-assign rx_push_ok = do_rx_push & ~rx_full;
+assign rx_push_ok = rx_push_any & ~rx_full;
 assign rx_pop_ok  = rx_pop & ~rx_empty;
 
 assign err_tx_ovf = tx_push & tx_full;
-assign err_rx_ovf = do_rx_push & rx_full;
+assign err_rx_ovf = rx_push_any & rx_full;
 
 integer i;
 always_ff @(posedge clk) begin
@@ -219,11 +229,11 @@ end else begin
 	tx_mem[tx_wp] <= tx_wdata;
 	tx_wp         <= tx_wp + 3'd1;
 	end
-	if (do_tx_pop) tx_rp <= tx_rp + 3'd1;
-	tx_cnt <= tx_cnt + {3'd0, tx_push_ok} - {3'd0, do_tx_pop};
+	if (tx_pop_any) tx_rp <= tx_rp + 3'd1;
+	tx_cnt <= tx_cnt + {3'd0, tx_push_ok} - {3'd0, tx_pop_any};
 
 	if (rx_push_ok) begin
-	rx_mem[rx_wp] <= {rx_last, sr};
+	rx_mem[rx_wp] <= rx_in;
 	rx_wp         <= rx_wp + 3'd1;
 	end
 	if (rx_pop_ok) rx_rp <= rx_rp + 3'd1;
@@ -250,9 +260,9 @@ end
       assert (tx_cnt[2:0] == (tx_wp - tx_rp));
       assert (rx_cnt[2:0] == (rx_wp - rx_rp));
       assert (!(tx_push && tx_full) || err_tx_ovf);
-      assert (!(do_rx_push && rx_full) || err_rx_ovf);
+      assert (!(rx_push_any && rx_full) || err_rx_ovf);
       assert (!(exec && data_op == D_LOAD_TX && tx_empty) || err_tx_unf);
-      assert (!do_tx_pop || !tx_empty);
+      assert (!tx_pop_any || !tx_empty);
     end
   end
 `endif

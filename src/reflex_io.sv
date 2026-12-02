@@ -22,10 +22,11 @@ module reflex_io (
     input   logic   [1:0]   tmr_evt,            // live timer expiry
     input   logic           go_evt,             // live host GO
     input   logic   [1:0]   tmr_clr,            // timer stopped/reloaded
-    input   logic   [28:0]  keep,               // matched but lost priority: serve later
+    input   logic   [32:0]  keep,               // matched but lost priority: serve later
+    input   logic   [3:0]   lane_evt,           // lane events {error, RX end, RX byte, TX done}
 
     output  logic   [12:0]  pin_sync,          // synchronized pin level
-    output  logic   [28:0]  seen,               // event visible to matcher
+    output  logic   [32:0]  seen,               // event visible to matcher
     output  logic           overrun,            // event was lost
 
     input   logic           exec,               // action cycle
@@ -52,7 +53,7 @@ localparam logic [2:0] P_NONE = 0, P_LOW = 1, P_HIGH = 2, P_RELEASE = 3, P_TOGGL
 
 // INPUTS
 logic [12:0] s1, s2, prev;      // synchronizer stage s1, s2 (safe level), s2 one cycle ago
-logic [28:0] pend, live;        // events
+logic [32:0] pend, live;        // events: [12:0] rise, [25:13] fall, 26/27 timers, 28 go, 32:29 lane
 
 always_ff @(posedge clk) begin
     if(!rst_n) begin
@@ -94,7 +95,7 @@ assign lvl      = (s2 & ~cfg_filter) | (fv & cfg_filter);
 assign lvl_prev = (prev & ~cfg_filter) | (fq & cfg_filter);
 
 assign pin_sync = lvl;
-assign live = {go_evt, tmr_evt, ~lvl & lvl_prev, lvl & ~lvl_prev};
+assign live = {lane_evt, go_evt, tmr_evt, ~lvl & lvl_prev, lvl & ~lvl_prev};
 assign seen = live | pend;
 
 // an event arriving while the same event is still pending is lost
@@ -102,9 +103,9 @@ assign overrun = active & (|(pend & live));
 
 always_ff @(posedge clk) begin
     if(!rst_n) begin
-        pend <= 29'd0;
+        pend <= 33'd0;
     end else if (init) begin
-        pend <= 29'd0;
+        pend <= 33'd0;
     end else if (!active) begin
       pend <= pend;                 // paused: keep what was held
     end else if (armed) begin
@@ -112,7 +113,7 @@ always_ff @(posedge clk) begin
         // matched but lost priority stay pending and are served next
         pend <= keep;
     end else begin
-        pend <= (pend | live) &~{1'b0, tmr_clr, 26'd0};
+        pend <= (pend | live) &~{5'd0, tmr_clr, 26'd0};
     end
 end
 
@@ -235,7 +236,7 @@ endgenerate
             f_in6 <= f_in5;
         end
 
-    logic [28:0] f_seen_q;
+    logic [32:0] f_seen_q;
     logic        f_hold_q;      // last cycle: active, not armed, no init
     logic [1:0]  f_clr_q;
     always_ff @(posedge clk) begin
@@ -273,7 +274,7 @@ endgenerate
         assert ((f_seen_q[25:0] & ~seen[25:0]) == 26'd0);
         assert (!(f_seen_q[26] && !f_clr_q[0]) || seen[26]);
         assert (!(f_seen_q[27] && !f_clr_q[1]) || seen[27]);
-        assert (!f_seen_q[28] || seen[28]);
+        assert ((f_seen_q[32:28] & ~seen[32:28]) == 5'd0);
         end
     end
 
@@ -328,7 +329,7 @@ endgenerate
         if (rst_n && f_cnt == 4'd0) begin
             assert (out_oe == 8'd0);
             assert (out_val == 13'd0);
-            assert (pend == 29'd0);
+            assert (pend == 33'd0);
         end
     end
 `endif

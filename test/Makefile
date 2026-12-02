@@ -22,6 +22,7 @@ PROJECT_SOURCES = tt_um_supreetgulavani_reflex.sv \
                   reflex_timer.sv \
                   reflex_data.sv \
                   reflex_mem.sv \
+                  reflex_lane.sv \
                   sram_bb.v
 
 # IHP's behavioural model of the SRAM macro (RTL and gate-level simulation).
@@ -73,7 +74,7 @@ TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix.
 # Override on the command line to run a subset: make COCOTB_TEST_MODULES=test_uart
-COCOTB_TEST_MODULES ?= test_core,test_uart,test_spi,test_stream,test_i2c,test_onewire,test_pulsewire,test_random
+COCOTB_TEST_MODULES ?= test_core,test_uart,test_spi,test_stream,test_lane,test_i2c,test_onewire,test_pulsewire,test_random
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

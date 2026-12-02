@@ -1,0 +1,214 @@
+"""Serial lane (docs/lane.md): USB-style, Ethernet-style and CAN-style frames.
+
+Each test transmits a frame with the lane and receives it back on the same
+wire with the lane's receiver (loopback), and also decodes the transmitted
+waveform with an independent decoder written here from the standards, so a
+bug that transmit and receive share cannot hide. CRCs are checked against
+zlib and against a CRC written here. Lockstep with the reference model is on,
+as everywhere.
+"""
+
+import zlib
+
+import cocotb
+from cocotb.triggers import RisingEdge
+
+from bench import Bench
+from reflex_c import compile_text, isa as I
+
+
+def crc_refl(bits, poly, init, w):
+    c, m = init, (1 << w) - 1
+    for d in bits:
+        c = ((c >> 1) ^ (poly if (c ^ d) & 1 else 0)) & m
+    return c
+
+
+def crc_norm(bits, poly, init, w):
+    c, m = init, (1 << w) - 1
+    for d in bits:
+        c = (((c << 1) & 0xFFFFFFFF) ^ (poly if ((c >> (w - 1)) & 1) ^ d else 0)) & m
+    return c
+
+
+def lsb_bits(bs):
+    return [(b >> i) & 1 for b in bs for i in range(8)]
+
+
+def msb_bits(bs):
+    return [(b >> (7 - i)) & 1 for b in bs for i in range(8)]
+
+
+def to_bytes_lsb(bits):
+    return [sum(bits[8 * k + i] << i for i in range(8)) for k in range(len(bits) // 8)]
+
+
+async def capture(dut, box):
+    """Record (uo_out, uio_line) on every rising edge."""
+    while True:
+        await RisingEdge(dut.clk)
+        box.append((int(dut.uo_out.value), int(dut.uio_line.value)))
+
+
+async def run(dut, src, push):
+    b = Bench(dut)
+    await b.start()
+    await b.load(compile_text(src))
+    await b.tx_push(*push)
+    box = []
+    cocotb.start_soon(capture(dut, box))
+    await b.go()
+    await b.wait_evt(timeout=20000)
+    await b.cycles_wait(20)
+    return b, box
+
+
+# --------------------------------------------------------------- USB style
+USB = """
+clock 60MHz
+pin dp = uio[0] idle 0
+pin dm = uio[1] idle 1
+lane code nrzi rate 1.5MHz stuff ones 6 order lsb tx dm dp rx dp crc 16 poly 0xA001 init 0xFFFF residue 0xB001 reflect invert sync 0x80 skip 2 1 end usb
+state IDLE:
+  on host_go: lane rx -> GO
+state GO:
+  on always: lane tx_crc -> RX
+state RX:
+  on dp low if dm low: lane rx_stop -> CHECK
+state CHECK:
+  on crc ok: event -> IDLE
+  on crc bad: error; event -> IDLE
+"""
+
+
+@cocotb.test()
+async def lane_usb_style_frame(dut):
+    """NRZI, a stuff bit after six 1s, CRC16 over the data only, SE0 SE0 J at
+    the end: a low-speed USB DATA0 packet. The data has a run of 1s, so
+    stuffing is exercised."""
+    data = [0x01, 0xFF, 0x7E, 0x80]
+    b, box = await run(dut, USB, [0x80, 0xC3] + data)
+    c = crc_refl(lsb_bits(data), 0xA001, 0xFFFF, 16) ^ 0xFFFF
+    want = [0xC3] + data + [c & 0xFF, c >> 8]
+    got = await b.rx_drain()
+    assert got == want, f"lane RX got {[hex(x) for x in got]}, want {[hex(x) for x in want]}"
+    assert b.error == 0 and await b.errors() == 0, "CRC check on receive failed"
+
+    # independent decode of the wire: 40 cycles per bit; J = dm high, dp low.
+    # The line idles at J, and the first SYNC bit (a 0) is a K.
+    dp = [line & 1 for _, line in box]
+    dm = [(line >> 1) & 1 for _, line in box]
+    k0 = next(i for i in range(len(dp)) if dp[i] == 1 and dm[i] == 0)   # first K
+    bits, prev, i, ones = [], 0, k0 + 20, 0                              # prev = J
+    while not (dp[i] == 0 and dm[i] == 0):                               # until SE0
+        state = 1 if (dp[i] == 1 and dm[i] == 0) else 0                  # 1 = K
+        raw = 1 if state == prev else 0                                  # NRZI
+        prev = state
+        if ones == 6:
+            assert raw == 0, "a stuff bit must be 0"
+            ones = 0
+        else:
+            ones = ones + 1 if raw else 0
+            bits.append(raw)
+        i += 40
+    wire = to_bytes_lsb(bits)
+    assert wire == [0x80, 0xC3] + data + [c & 0xFF, c >> 8], \
+        f"wire decode {[hex(x) for x in wire]}"
+    s_se0 = i - 20                                                       # SE0 slot start
+    se0 = sum(1 for j in range(s_se0, s_se0 + 120) if dp[j] == 0 and dm[j] == 0)
+    assert se0 == 80, f"SE0 lasted {se0} cycles, expected 2 bits (80)"
+    assert dm[s_se0 + 100] == 1 and dp[s_se0 + 100] == 0, "EOP must end in J"
+
+
+# ---------------------------------------------------------- Ethernet style
+ETH = """
+clock 60MHz
+pin td = uio[2] idle 0
+lane code manchester rate 10MHz order lsb tx td rx td crc 32 poly 0xEDB88320 init 0xFFFFFFFF residue 0xDEBB20E3 reflect invert sync 0xD5 skip 4 0 end hold
+state IDLE:
+  on host_go: lane rx -> GO
+state GO:
+  on always: lane tx_crc -> RX
+state RX:
+  on lane end: -> CHECK
+state CHECK:
+  on crc ok: event -> IDLE
+  on crc bad: error; event -> IDLE
+"""
+
+
+@cocotb.test()
+async def lane_ethernet_style_frame(dut):
+    """Manchester at 3 cycles per half-bit (10 Mbit/s at 60 MHz), preamble,
+    SFD hunt, CRC32 (the Ethernet FCS) appended inverted, line held high
+    after the frame, receiver ends on line idle."""
+    payload = [0xDE, 0xAD, 0xBE, 0xEF]
+    b, box = await run(dut, ETH, [0x55, 0x55, 0x55, 0xD5] + payload)
+    fcs = zlib.crc32(bytes(payload))
+    want = payload + list(fcs.to_bytes(4, "little"))
+    got = await b.rx_drain()
+    assert got == want, f"lane RX got {[hex(x) for x in got]}, want {[hex(x) for x in want]}"
+    assert b.error == 0 and await b.errors() == 0, "FCS check on receive failed"
+
+    # independent decode: 6 cycles per bit; IEEE 802.3: a bit is the level in
+    # its second half, with a transition in the middle. The line idles low,
+    # and the first bit (a 1) starts low too, so the first change on the line
+    # is the middle of bit 0.
+    td = [(line >> 2) & 1 for _, line in box]
+    e0 = next(i for i in range(1, len(td)) if td[i] != td[i - 1])
+    n_bits = 8 * (4 + len(payload) + 4)
+    bits = [td[e0 + 6 * k + 1] for k in range(n_bits)]
+    assert all(td[e0 + 6 * k - 2] != td[e0 + 6 * k + 1] for k in range(n_bits)), \
+        "every bit must have its mid-bit transition"
+    wire = to_bytes_lsb(bits)
+    assert wire == [0x55, 0x55, 0x55, 0xD5] + payload + list(fcs.to_bytes(4, "little")), \
+        f"wire decode {[hex(x) for x in wire]}"
+    end = e0 + 6 * (n_bits - 1) + 3                                    # end of the last bit
+    assert all(td[end + j] == 1 for j in range(18)), "line held high after the frame"
+
+
+# --------------------------------------------------------------- CAN style
+CAN = """
+clock 60MHz
+pin can = uio[3] open-drain idle z
+lane code nrz rate 1MHz stuff equal 5 order msb tx can rx can crc 15 poly 0x4599 init 0 residue 0
+state IDLE:
+  on host_go: lane rx -> GO
+state GO:
+  on always: lane tx_crc -> RX
+state RX:
+  on lane done: lane rx_stop -> CHECK
+state CHECK:
+  on crc ok: event -> IDLE
+  on crc bad: error; event -> IDLE
+"""
+
+
+@cocotb.test()
+async def lane_can_style_frame(dut):
+    """NRZ on an open-drain wire, a complementary stuff bit after five equal
+    bits (CAN), CRC15 MSB first. The data has long runs, so stuffing is
+    exercised; the line is shared, so this is also wired-AND loopback."""
+    data = [0x00, 0x7F, 0xFF, 0x81]
+    b, box = await run(dut, CAN, data)
+    c = crc_norm(msb_bits(data), 0x4599, 0, 15)
+    got = await b.rx_drain()
+    assert got[:len(data)] == data, f"lane RX got {[hex(x) for x in got]}"
+    assert b.error == 0 and await b.errors() == 0, "CRC15 check on receive failed"
+
+    # independent decode: 60 cycles per bit, sample mid-bit, remove stuff bits
+    line = [(ln >> 3) & 1 for _, ln in box]
+    s0 = next(i for i in range(len(line)) if line[i] == 0)
+    bits, rl, last, i = [], 0, None, s0 + 30          # rl: current run length
+    need = 8 * len(data) + 15
+    while len(bits) < need:
+        v = line[i]
+        if rl == 5:
+            assert v != last, "stuff bit must be the complement"
+            rl, last = 1, v
+        else:
+            rl = rl + 1 if v == last else 1
+            last = v
+            bits.append(v)
+        i += 60
+    assert bits == msb_bits(data) + [(c >> (14 - k)) & 1 for k in range(15)]

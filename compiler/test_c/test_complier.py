@@ -48,7 +48,7 @@ def test_examples_compile_without_warnings(path):
 def test_pack_unpack_roundtrip():
     f = dict(src=17, evt=1, qual_en=1, qual_src=13, qual_lvl=1, tmr_cond=3, p1_ch=12,
              p1_op=6, p2_ch=3, p2_op=4, data_op=5, smp_src=15, cnt_op=3, tmr_op=11,
-             const_idx=9, next=63, rsvd=42, alt_cond=2, f_event=1, f_error=0,
+             const_idx=9, next=63, lane_op=6, rsvd=5, alt_cond=2, f_event=1, f_error=0,
              f_halt=1, f_alt_only=1)
     assert I.unpack(I.pack(**f)) == f
     with pytest.raises(ValueError):
@@ -222,3 +222,24 @@ def test_branch_pair_conflicts_are_refused():
         r"cannot be numbered")
     bad("state S:\n  on a rise: -> T\nstate T:\n  on a rise: -> T | cnt==0 -> S\n",
         r"where the program starts")
+
+
+def test_lane_line_and_ops():
+    src = ("clock 60MHz\npin dp = uio[0] idle 0\npin dm = uio[1] idle 1\n"
+           "lane code nrzi rate 1.5MHz stuff ones 6 order lsb tx dm dp rx dp crc 16 "
+           "poly 0xA001 init 0xFFFF residue 0xB001 reflect invert sync 0x80 skip 2 1 end usb\n"
+           "state S:\n  on host_go: lane tx_crc -> T\nstate T:\n  on lane done: event -> S\n"
+           "  on crc ok: lane rx_stop -> S\n")
+    img = compile_text(src)
+    w = dict(img.lane_writes)
+    assert w[I.CSR_LANE_BIT] == 40                                   # 60 MHz / 1.5 MHz
+    assert w[I.CSR_LANE_CFG] == I.lane_cfg_word(
+        code=I.LC_NRZI, stuff=I.LS_ONES, stuff_n=6, lsb=1, ch_p=1, ch_n=0, p_en=1, n_en=1,
+        rx_pin=0, end=I.LE_USB, crc_width=16, crc_refl=1, crc_inv=1)
+    assert w[I.CSR_LANE_SYNC] == 0x180 | (2 << 9) | (1 << 13)
+    assert I.unpack(img.words[0])["lane_op"] == I.L_TX_CRC
+    assert I.unpack(img.words[4])["src"] == I.SRC_LANE_DONE
+    # 10 Mbit/s Manchester needs a whole number of cycles per half-bit
+    bad("lane code manchester rate 10MHz tx y\nstate S:\n  on a rise: lane tx\n",
+        r"whole number")                                              # 50 MHz: 2.5 cycles
+    bad("state S:\n  on a rise: lane tx\n", r"no 'lane' line")

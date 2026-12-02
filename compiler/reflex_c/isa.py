@@ -41,8 +41,8 @@ FIELDS = {
     "tmr_op":    (38, 4),
     "const_idx": (42, 4),
     "next":      (46, 6),
-    "rsvd":      (52, 6),   # free since the branch target became next | 1;
-                            # reserved for review items 9, 10 and 12. Zero today.
+    "lane_op":   (52, 3),   # serial lane operation (bits freed by next | 1)
+    "rsvd":      (55, 3),   # reserved: frame buffer and link register. Zero today.
     "alt_cond":  (58, 2),
     "f_event":   (60, 1),
     "f_error":   (61, 1),
@@ -55,6 +55,8 @@ assert sum(w for _, w in FIELDS.values()) == 64
 SRC_NEVER, SRC_ALWAYS, SRC_TMRA, SRC_TMRB = 0, 1, 2, 3
 SRC_CNTZ, SRC_GO, SRC_TXNE, SRC_MATCH = 4, 5, 6, 7
 SRC_TXLAST = 8          # the byte last loaded from the TX FIFO was tagged 'last'
+SRC_LANE_DONE, SRC_LANE_BYTE, SRC_LANE_END, SRC_LANE_ERR = 9, 10, 11, 12   # lane events
+SRC_CRC_OK, SRC_LANE_BUSY = 13, 14                                         # lane levels
 SRC_PIN0 = 16            # 16..23 = uio[0..7], 24..28 = in[0..4]
 N_PINS = 13              # pin index 0..7 = uio, 8..12 = in / out
 
@@ -90,6 +92,13 @@ CSR_FILTER = 14          # [12:0] glitch filter on, per input pin (in_idx)
 # streaming frames: first byte, then 10-TCK slots {valid, last, byte} while TMS is low
 STREAM_TX, STREAM_RX, STREAM_DX = 0x8F, 0x0F, 0x90
 STREAM_SLOT = 10
+# serial lane (docs/lane.md)
+CSR_LANE_CFG, CSR_LANE_BIT, CSR_CRC_POLY, CSR_CRC_INIT = 17, 18, 19, 20
+CSR_CRC_RESIDUE, CSR_LANE_SYNC, CSR_CRC_VALUE = 21, 22, 23
+L_NONE, L_TX, L_TX_CRC, L_ABORT, L_RX, L_RX_STOP, L_CRC_RESET = range(7)
+LC_NRZ, LC_NRZI, LC_MAN = 0, 1, 2              # line codes
+LS_NONE, LS_ONES, LS_EQUAL = 0, 1, 2           # stuffing
+LE_NONE, LE_USB, LE_HOLD = 0, 1, 2             # end patterns
 FIFO_LAST = 1 << 8       # TX_FIFO write: tag the byte as the end of a message
 RX_VALID, RX_LAST = 1 << 8, 1 << 9   # RX_FIFO read
 
@@ -122,3 +131,12 @@ def unpack(word):
 def cfg_word(od, init_oe, init_val, msb_first):
     return (od & 0xFF) | ((init_oe & 0xFF) << 8) | ((init_val & 0x1FFF) << 16) | (
         (1 if msb_first else 0) << 31)
+
+
+def lane_cfg_word(code=0, stuff=0, stuff_n=0, lsb=1, ch_p=0, ch_n=0, p_en=0, n_en=0,
+                  rx_pin=0, end=0, crc_width=0, crc_refl=0, crc_inv=0):
+    """LANE_CFG register: see docs/lane.md."""
+    return ((code & 3) | ((stuff & 3) << 2) | ((stuff_n & 7) << 4) | ((lsb & 1) << 7)
+            | ((ch_p & 15) << 8) | ((ch_n & 15) << 12) | ((p_en & 1) << 16)
+            | ((n_en & 1) << 17) | ((rx_pin & 15) << 18) | ((end & 3) << 22)
+            | ((crc_width & 63) << 24) | ((crc_refl & 1) << 30) | ((crc_inv & 1) << 31))

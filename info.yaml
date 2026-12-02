@@ -26,6 +26,7 @@ project:
     - "reflex_timer.sv"
     - "reflex_data.sv"
     - "reflex_mem.sv"
+    - "reflex_lane.sv"
     - "sram_bb.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
