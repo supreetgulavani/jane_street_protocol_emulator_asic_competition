@@ -49,7 +49,7 @@ released. A program's idle levels apply when the host starts it.
 | 4 | the rule's actions are registered into the output flops |
 
 **A pin edge that reaches an armed engine changes an output pin exactly 4
-clock edges after the edge that first sampled it** (80 ns at 50 MHz, plus
+clock edges after the edge that first sampled it** (66.7 ns at 60 MHz, plus
 clock-to-pad delay). This is proven formally for every possible rule program
 and every host behaviour (`formal/reflex_latency.sby`, checked against
 deliberate bugs by `make mutate`) and measured in simulation (`test_core`).
@@ -59,7 +59,7 @@ All guarantees are in cycles, so a slower clock never breaks a proof.
 **Glitch filter (optional, per pin).** A pin declared with `filter` goes
 through a filter between the synchronizer and the edge detector: its level
 only changes once 4 samples in a row agree. A spike of 1 to 3 samples (up to
-60 ns at 50 MHz, more than the 50 ns the I2C spec requires suppressing) never
+50 ns at 60 MHz, the 50 ns the I2C spec requires suppressing) never
 reaches the matcher. Every edge and level of a filtered pin arrives exactly 4
 cycles later, so its reaction is a fixed 8 cycles instead of 4; the compiler
 adds those 4 cycles in its deadline check. Unfiltered pins are unchanged, and
@@ -103,13 +103,13 @@ events stay held, and the timers stand still (section 5).
 The compiler knows these three numbers (4, 1, 6) and uses them to check every
 `deadline` in a program. See `docs/compiler.md`.
 
-### What it implies for speed (50 MHz clock)
+### What it implies for speed (60 MHz clock)
 
 | Use | Limit | Why |
 |---|---|---|
-| SPI target | 5 MHz SCLK | MISO must follow SCLK within half a period: 4 cycles = 80 ns < 100 ns |
-| SPI controller (two-state program) | 3.57 MHz SCLK | each clock edge is a state change: half period ≥ 7 cycles |
-| UART | 5 Mbaud and below | bit time ≥ 10 cycles for mid-bit sampling |
+| SPI target | 5 MHz SCLK | MISO must follow SCLK within half a period: 4 cycles = 66.7 ns < 100 ns |
+| SPI controller (two-state program) | 4.29 MHz SCLK | each clock edge is a state change: half period ≥ 7 cycles |
+| UART | 6 Mbaud and below | bit time ≥ 10 cycles for mid-bit sampling |
 | I2C, 1-Wire | far inside the budget | |
 
 ## 4. Rule memory and fetch

@@ -4,7 +4,7 @@
 # sends STOP. Received bytes land in the RX FIFO.
 # Timing constants and the address phase are the same as i2c_ctrl_write.rfx.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 const T_HD_STA = 4.2us
 const T_LOW_A  = 2.4us

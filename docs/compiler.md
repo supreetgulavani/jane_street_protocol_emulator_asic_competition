@@ -15,7 +15,7 @@ with addresses, words and computed timings), `.json`.
 
 One `.rfx` file per protocol. `#` starts a comment.
 
-    clock 50MHz
+    clock 60MHz
     bitorder lsb                         # or msb (default)
     const BIT = 115200 baud              # real units, converted to cycles
     pin tx = out[0] idle 1               # out[n], in[n], or uio[n] push-pull|open-drain
@@ -77,11 +77,11 @@ Errors (no output is produced):
 |---|---|
 | names exist | `unknown state 'NOWHERE'` |
 | the program fits | `state S has 5 rules; a state holds 4`, `65 states`, `17 distinct constants` |
-| values fit | `constant SLOW = 166667 does not fit 16 bits (300 baud at 50 MHz)` |
+| values fit | `constant SLOW = 200000 does not fit 16 bits (300 baud at 60 MHz)` |
 | a rule fits one word | `a rule can use only one constant`, `a rule can change at most 2 pins` |
 | pin directions | `'a' is a dedicated input and cannot be driven` |
 | **open drain** | `open-drain pin 'sda' is never driven high; use 'release sda'` |
-| **timer vs busy window** | `timer A = T_PULSE is 3 cycles (60 ns), but the rule that follows cannot run sooner than 7 cycles (140 ns) after this one: it changes state, and the rule fetch takes 6 cycles` |
+| **timer vs busy window** | `timer A = T_PULSE is 3 cycles (50 ns), but the rule that follows cannot run sooner than 7 cycles (116.667 ns) after this one: it changes state, and the rule fetch takes 6 cycles` |
 | **deadlines** | below |
 
 Warnings: unreachable states, a rule shadowed by an earlier unconditional rule

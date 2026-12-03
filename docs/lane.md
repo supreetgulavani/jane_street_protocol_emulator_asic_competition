@@ -3,8 +3,8 @@
 **Status: lane core built and tested (2 Dec 2026)**: `src/reflex_lane.sv`, the
 reference model, the compiler's `lane` line, and `test/test_lane.py` (USB-,
 Ethernet- and CAN-style frames, loopback plus independent decoders). Still to
-do: the 60 MHz switch for real programs, the USB device and 10BASE-T programs,
-pass-through and the link register.
+do: the USB device and 10BASE-T programs, pass-through and the link
+register.
 
 **Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 2 KB, a second
 `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance `u_core.u_frame.u_sram`): a byte write
@@ -36,10 +36,11 @@ lane does *every bit*.
 
 ## Decisions this proposal needs
 
-1. **Clock 60 MHz.** The organizers allow it. 10BASE-T's half-bit is 2.5
-   cycles at 50 MHz, which no counter can make; at 60 MHz it is 3. The first
-   harden has 11.2 ns of slow-corner slack at 20 ns, so 16.7 ns leaves about
-   8 ns. Programs say `clock 60MHz`; the compiler converts every time.
+1. **Clock 60 MHz** (switched 3 Dec 2026). The organizers allow it.
+   10BASE-T's half-bit is 2.5 cycles at 50 MHz, which no counter can make; at
+   60 MHz it is 3. The harden with both SRAMs had 4.97 ns of slow-corner setup
+   slack at 20 ns, so 16.67 ns leaves about 1.6 ns. Programs say
+   `clock 60MHz`; the compiler converts every time.
 2. **A second SRAM macro** (built as a second 256x64, 2 KB; see Status) as the lane's frame buffer, in the empty right half of
    the tile. Ethernet runs at 1.25 MB/s, more than the host link (about
    0.75 MB/s streaming) and much more than an 8-byte FIFO can absorb, so a

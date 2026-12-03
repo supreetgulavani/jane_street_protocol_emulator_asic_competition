@@ -3,7 +3,7 @@
 # Same structure as spi_ctrl_cpha0.rfx: only which rule drives and which
 # samples is different.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 const HALF = 1MHz / 2
 

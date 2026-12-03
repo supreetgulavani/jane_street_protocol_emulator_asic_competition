@@ -9,7 +9,7 @@
 #   write 0       : low 60 us, recovery 10 us
 #   reset         : low 480 us, sample presence 70 us later, wait 410 us
 
-clock 50MHz
+clock 60MHz
 bitorder lsb
 const T_RSTL = 480us
 const T_PDH  = 70us

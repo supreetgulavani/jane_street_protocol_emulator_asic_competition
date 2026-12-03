@@ -4,10 +4,10 @@
 # holds the bit time as a measured number of clock cycles. After that every
 # timer is loaded from the measurement instead of from a constant.
 #
-# Works for bit times from about 10 to 65535 clock cycles (5 Mbaud to 763
-# baud at 50 MHz).
+# Works for bit times from about 10 to 65535 clock cycles (6 Mbaud to 916
+# baud at 60 MHz).
 
-clock 50MHz
+clock 60MHz
 bitorder lsb
 
 pin rx = in[0]

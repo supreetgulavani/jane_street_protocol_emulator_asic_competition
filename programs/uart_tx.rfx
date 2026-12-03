@@ -3,7 +3,7 @@
 # Host: push bytes into the TX FIFO. The engine sends them and raises EVT
 # after each byte.
 
-clock 50MHz
+clock 60MHz
 bitorder lsb
 const BIT = 115200 baud
 

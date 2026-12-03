@@ -11,7 +11,7 @@
 # Fast-mode (400 kHz) constants: T_HD_STA 0.7us, T_LOW_A 0.6us, T_LOW_B 1.2us,
 # T_HIGH 0.7us, T_SU_STO 0.7us, T_BUF 1.4us.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 const T_HD_STA = 4.2us          # tHD;STA  >= 4.0 us
 const T_LOW_A  = 2.4us          # SCL low before SDA changes

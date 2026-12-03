@@ -69,8 +69,8 @@ end
 
 // GLITCH FILTER, per pin, between the synchronizer and the edge detector.
 // The filtered level fv only changes when 4 samples in a row (s2, prev, h2,
-// h3) agree, so a spike of 1 to 3 samples (up to 60 ns at 50 MHz; the I2C
-// spec asks for 50 ns) never reaches the matcher. On a filtered pin every
+// h3) agree, so a spike of 1 to 3 samples (up to 50 ns at 60 MHz, as the
+// I2C spec asks) never reaches the matcher. On a filtered pin every
 // edge and level arrives exactly FILTER_DELAY = 4 cycles later than on an
 // unfiltered one: a fixed delay, not a variable one.
 logic [12:0] h2, h3;            // s2 delayed 2 and 3 cycles

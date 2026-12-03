@@ -11,7 +11,7 @@
 # Host: preload reply bytes in the TX FIFO (0xFF is sent when it is empty);
 # received bytes land in the RX FIFO.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 const FILL = 0xFF
 

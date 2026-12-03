@@ -24,26 +24,26 @@ this repository; where something was not run, it says so.
 `cocotbext-uart/spi/i2c` were not used; the bus models are small and written
 here from the specifications.
 
-## Protocol results (RTL simulation, 50 MHz)
+## Protocol results (RTL simulation, 60 MHz)
 
 | Program | Shown | Measured |
 |---|---|---|
-| UART TX | 9600, 115200, 1 Mbaud from one program, one constant changed | worst edge error 0.06% of a bit |
+| UART TX | 9600, 115200, 1 Mbaud from one program, one constant changed | worst edge error 0.25% of a bit |
 | UART RX | start detect, mid-bit sampling, framing error → ERROR | receives from a sender 3% fast and 3% slow |
 | UART auto-baud | learns the rate from 0x55 | locked at 57 600, 250 000, 921 600 with no rate in the program |
-| SPI controller | modes 0 to 3, multi-byte frames | MOSI setup/hold 500 ns at 1 MHz; 140 ns at 3.57 MHz (the structure's maximum) |
-| SPI target | modes 0 to 3 | 5 MHz in all modes at 5 clock phases; MISO valid ≥ 20 ns before the controller samples (simulation is 10 ns pessimistic) |
-| I2C controller | write, read, ACK check, NACK → ERROR + STOP, clock stretching, arbitration loss | 99 kHz and 379 kHz; every UM10204 minimum met (table below) |
+| SPI controller | modes 0 to 3, multi-byte frames | MOSI setup/hold 500 ns at 1 MHz; 133 ns at 3.57 MHz (the structure allows up to 4.29 MHz) |
+| SPI target | modes 0 to 3 | 5 MHz in all modes at 5 clock phases; MISO valid ≥ 33 ns before the controller samples |
+| I2C controller | write, read, ACK check, NACK → ERROR + STOP, clock stretching, arbitration loss | 99 kHz and 382 kHz; every UM10204 minimum met (table below) |
 | I2C target | START/STOP detect, address match, ACK, write, read, repeated START, other address ignored | bus timing met at 100 and 400 kHz |
 | 1-Wire | reset/presence, no-presence → ERROR, write and read slots (Read ROM) | 27 one-slots, 4 zero-slots, 1 reset, all legal; slots 70.1 to 80.3 µs |
-| PULSEWIRE (invented) | request/reply at 5, 8.3 and 40 µs bit periods the program was never told | turnaround 2P + 90..100 ns; reply period exactly P |
+| PULSEWIRE (invented) | request/reply at 5, 8.3 and 40 µs bit periods the program was never told | turnaround 2P + 70..110 ns; reply period P to within one clock cycle |
 
 I2C controller minimums seen on the bus, ns (limit in brackets):
 
 | | tHD;STA | tLOW | tHIGH | tSU;DAT | tSU;STO | period |
 |---|---|---|---|---|---|---|
-| Standard | 4200 (4000) | 5900 (4700) | 4180 (4000) | 3500 (250) | 4440 (4000) | 10 080 (10 000) |
-| Fast | 700 (600) | 1800 (1300) | 840 (600) | 1200 (100) | 840 (600) | 2640 (2500) |
+| Standard | 4200 (4000) | 5900 (4700) | 4165 (4000) | 3500 (250) | 4416 (4000) | 10 065 (10 000) |
+| Fast | 700 (600) | 1800 (1300) | 817 (600) | 1200 (100) | 817 (600) | 2617 (2500) |
 
 Engine claims, measured (`test_core`):
 
@@ -131,7 +131,7 @@ Design changes that came out of verification:
 - PULSEWIRE first seemed to need two timers started by one rule. A new timer
   op was added and then removed again: the second timer is started by the
   next rule, which always runs exactly 7 cycles later, and its constant is
-  shortened by those 140 ns. The invented protocol runs on unchanged RTL.
+  shortened by those 7 cycles. The invented protocol runs on unchanged RTL.
 
 Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
 non-vacuity check 1, mutation check 3 (all in the proof itself), RTL tests and

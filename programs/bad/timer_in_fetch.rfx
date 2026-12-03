@@ -1,8 +1,8 @@
-# BAD ON PURPOSE: a 60 ns pulse made with a timer across a state change.
-# The next state's rules take 6 cycles (120 ns) to fetch, so the pulse would
-# silently come out 140 ns wide.
-clock 50MHz
-const T_PULSE = 60ns
+# BAD ON PURPOSE: a 50 ns pulse made with a timer across a state change.
+# The next state's rules take 6 cycles (100 ns) to fetch, so the pulse would
+# silently come out 116.67 ns wide.
+clock 60MHz
+const T_PULSE = 50ns
 pin trig = in[0]
 pin y    = out[0] idle 0
 state WAIT:

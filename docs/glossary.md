@@ -45,7 +45,7 @@ Event vector, used for `live`, `pend` and `seen` (29 bits):
 | `uio_out` | 8 | out | bidirectional pins, output value | `out_val[7:0] & ~cfg_od`: open-drain channels are forced to 0 here |
 | `uio_oe` | 8 | out | bidirectional pins, 1 = drive | `out_oe` |
 | `ena` | 1 | in | Tiny Tapeout "design selected"; always 1 while powered | unused (`_unused`) |
-| `clk` | 1 | in | system clock (50 MHz) | every module |
+| `clk` | 1 | in | system clock (60 MHz) | every module |
 | `rst_n` | 1 | in | synchronous reset, active low | every module |
 | `tdo`, `evt`, `err_any` | 1 | wire | from `u_core`, see `reflex_host` | `uo_out[2:0]` |
 | `out_val` | 13 | wire | output flop values for all 13 channels | `uio_out`, `uo_out[7:3]` |

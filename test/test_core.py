@@ -13,7 +13,7 @@ from bench import Bench, bit
 from reflex_c import compile_text, isa as I
 
 ECHO = """
-clock 50MHz
+clock 60MHz
 pin a   = in[0]
 pin y   = out[0] idle 0
 pin od  = uio[3] open-drain idle z
@@ -23,7 +23,7 @@ state S:
 """
 
 HOP = """
-clock 50MHz
+clock 60MHz
 pin a = in[0]
 pin b = in[1]
 pin y = out[0] idle 0
@@ -151,7 +151,7 @@ async def priority_lowest_index_first_none_lost(dut):
     """Rules that match in the same cycle are served lowest index first; the
     others are kept and served next. Nothing is lost and no error is raised."""
     src = """
-clock 50MHz
+clock 60MHz
 pin a = in[0]
 pin b = in[1]
 pin c = in[2]
@@ -234,7 +234,7 @@ async def fifo_errors_are_never_silent(dut):
     assert b.error == 0 and (await b.status())["tx_empty"] == 1
     # TX underflow and RX overflow from rules
     src = """
-clock 50MHz
+clock 60MHz
 pin a = in[0]
 pin c = in[1]
 state S:
@@ -260,7 +260,7 @@ state S:
 @cocotb.test()
 async def halt_and_single_step(dut):
     src = """
-clock 50MHz
+clock 60MHz
 pin y = out[0] idle 0
 state A:
   on always: toggle y -> B
@@ -287,7 +287,7 @@ async def pause_freezes_time(dut):
     timer, resume: it carries on. Same for a rule that halts, and for single
     steps through a timed program."""
     src = """
-clock 50MHz
+clock 60MHz
 pin y = out[0] idle 0
 const T = 40cycles
 state A:
@@ -338,7 +338,7 @@ async def deadline_relative_timers_do_not_drift(dut):
     """Two periodic rules in one state. With 'timer = N' each preemption moves
     the schedule for good; with 'timer += N' the error never accumulates."""
     src = """
-clock 50MHz
+clock 60MHz
 pin g  = in[0]
 pin y0 = out[0] idle 0
 pin y1 = out[1] idle 0
@@ -378,7 +378,7 @@ state S:
 async def missed_deadline_is_reported(dut):
     """A '+=' reload whose deadline has already passed raises OVERRUN."""
     src = """
-clock 50MHz
+clock 60MHz
 pin g = in[0]
 pin y = out[0] idle 0
 const SHORT = 5cycles
@@ -403,7 +403,7 @@ state T:
 
 
 FILTERED = """
-clock 50MHz
+clock 60MHz
 pin a = in[0] filter
 pin c = in[1]
 pin y = out[0] idle 0
@@ -420,7 +420,7 @@ state S:
 async def glitch_filter_fixed_delay_and_spikes(dut):
     """A filtered pin answers in exactly 4 + 4 = 8 clock edges, an unfiltered
     one beside it still in 4. On the filtered pin, a spike of 1 to 3 cycles
-    (up to 60 ns at 50 MHz) is never seen; a pulse of 4 cycles is."""
+    (up to 50 ns at 60 MHz) is never seen; a pulse of 4 cycles is."""
     b = Bench(dut)
     await b.start()
     await b.load(compile_text(FILTERED))

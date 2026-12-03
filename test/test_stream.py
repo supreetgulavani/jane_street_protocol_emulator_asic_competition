@@ -19,7 +19,7 @@ from test_spi import ctrl_program
 
 # echo every TX byte into the RX FIFO, keeping its 'last' tag
 ECHO = """
-clock 50MHz
+clock 60MHz
 pin y = out[0] idle 0
 state S:
   on tx_ready: load_tx -> T

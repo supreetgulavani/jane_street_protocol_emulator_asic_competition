@@ -14,7 +14,7 @@ of rules. Each rule says: *when this pin or timer event happens (and this
 condition holds), do these pin, data and timer actions, and go to that
 state.* All rules of the current state are checked in parallel on every
 clock cycle, so the time from a pin edge to the response on another pin is
-always the same: 4 clock cycles (80 ns at 50 MHz).
+always the same: 4 clock cycles (66.7 ns at 60 MHz).
 
 A protocol is a rule program, written in a small language with real units
 (`115200 baud`, `4.7us`) and compiled to 64-bit rule words. Because the
@@ -36,7 +36,7 @@ MSB first, TCK at most 1/8 of the system clock:
 - write: `1`, 7-bit register address, 32-bit data
 - read: `0`, 7-bit register address, then 32 clocks to read the data on TDO
 
-1. Run the system clock at 50 MHz (anything lower works; all timing is in cycles).
+1. Run the system clock at 60 MHz. The example programs are compiled for 60 MHz; for another clock, change their `clock` line and recompile, since timing is counted in cycles.
 2. Read register 13: it returns `0x52464C58` ("RFLX").
 3. Compile a program, for example `python3 -m reflex_c build programs/uart_tx.rfx`,
    and send the resulting `.bin` file five bytes per frame. The last frame

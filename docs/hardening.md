@@ -1,13 +1,27 @@
 # Hardening REFLEX
 
-**Status: not hardened yet.** Nothing in this file has been run. The
-workspace this repo was first built in had no Docker and no PDK install, so
-there is no GDS, no precheck result and no gate-level netlist. This is the
-first thing to do next, and the place the plan expects trouble.
+**Status: hardened with both SRAMs (3 Dec 2026, commit 6cf890c, 1 h 13 min
+on Actions).** LVS passes; IR drop reports all shapes on VPWR and VGND
+connected (worst drop 0.14 / 0.17 mV); precheck passes every check (full
+KLayout DRC included); the gate-level suite passes 57 of 57, frame buffer and
+lane included. Timing at 20 ns: worst setup slack 4.97 ns (slow corner, a
+host-parser path from `u_host.st_rx`), worst hold slack 0.07 ns (fast), no
+violations. 20 570 standard cells, 38.6% of the tile used (27.4% by cells).
+
+Left over, none of which fails the flow or the precheck:
+
+- **Max slew, 89 pins at the slow corner**, 71 of them on SRAM inputs: 48 on
+  the frame buffer's `A_BM`, 20 on its `A_DIN`, 3 on the rule memory's
+  `A_DIN`. Each frame-buffer mask byte and data bit drives 8 macro pins spread
+  across the macro's 784 um, up to 1.37 ns against the macro's 0.595 ns
+  limit, so its timing there is extrapolated. Setup still has about 5 ns.
+- Max cap: 2 fanout buffers, 0.38 and 0.31 pF against 0.30.
+- Antenna: 1 net (`_11544_`, Metal3).
+- At 60 MHz the 4.97 ns setup slack becomes about 1.6 ns.
 
 ## What is ready
 
-- `info.yaml`: 8x4 tiles, 50 MHz, all sources listed, pinout filled in.
+- `info.yaml`: 8x4 tiles, 60 MHz, all sources listed, pinout filled in.
 - `src/reflex_mem.sv` instantiates `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance
   `u_core.u_mem.u_sram`) by default. Only `FORMAL` (any word on every read)
   and `REFLEX_BEHAV_MEM` (flop memory, `make sim MEM=behav`) select anything
@@ -61,8 +75,8 @@ first thing to do next, and the place the plan expects trouble.
   stripe step is based on Ken Pettit's
   [ihp-um-janestreet-prism](https://github.com/kdp1965/ihp-um-janestreet-prism)).
 - The RTL suite runs against IHP's macro model by default (`test/sram_model`,
-  copied from IHP-Open-PDK), and so does the gate-level suite. Not yet run
-  with the macro as the default; the 18 Nov tree passed 42 of 42 with it.
+  copied from IHP-Open-PDK), and so does the gate-level suite (57 of 57 on
+  the 3 Dec netlist with both macros).
 
 ## Pre-layout numbers (Yosys, `make synth`)
 

@@ -65,7 +65,7 @@ def test_real_units_become_cycles():
 
 def test_same_program_other_clock():
     src = (PROGRAMS / "uart_tx.rfx").read_text()
-    assert compile_text(src.replace("50MHz", "25MHz")).consts == [217]
+    assert compile_text(src.replace("60MHz", "25MHz")).consts == [217]
 
 
 # one test per check

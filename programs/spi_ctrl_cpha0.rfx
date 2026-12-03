@@ -6,7 +6,7 @@
 # instead of ending. Every byte clocked in from MISO lands in the RX FIFO, the
 # final one tagged last.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 const HALF = 1MHz / 2           # half an SCLK period
 

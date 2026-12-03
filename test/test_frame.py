@@ -28,7 +28,7 @@ async def fbuf_host_write_read_wraps(dut):
 
 
 RULES = """
-clock 50MHz
+clock 60MHz
 pin y = out[0] idle 0
 const SRC = 100
 const DST = 200

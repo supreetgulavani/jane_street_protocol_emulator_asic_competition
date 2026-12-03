@@ -6,7 +6,7 @@
 # tVD;ACK / tVD;DAT (Fast-mode max 0.9 us) are written as deadlines on the
 # rules that drive SDA after an SCL falling edge; the compiler checks them.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 match 0xA0 mask 0xFE            # address 0x50, R/W bit ignored
 const SEVEN = 7

@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from reflex_c import isa as I  # noqa: E402
 from reflex_c.model import Model  # noqa: E402
 
-CLK_NS = 20
+CLK_PS = 16666        # 60 MHz (60.002 MHz: cocotb needs an even number of 1 ps steps)
 TCK_HALF = 4          # clk cycles per TCK half period
 
 # ui_in bit positions
@@ -84,7 +84,7 @@ class Bench:
             Bench._active._mon.cancel()
             Bench._active._clk_task.cancel()
         Bench._active = self
-        self._clk_task = cocotb.start_soon(Clock(self.clk, CLK_NS, unit="ns").start())
+        self._clk_task = cocotb.start_soon(Clock(self.clk, CLK_PS, unit="ps").start())
         self.dut.ena.value = 1
         self._apply()
         self.dut.rst_n.value = 0

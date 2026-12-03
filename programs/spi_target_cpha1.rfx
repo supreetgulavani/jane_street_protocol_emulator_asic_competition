@@ -4,7 +4,7 @@
 # last byte of a frame has no clock edge after it, so it is stored when chip
 # select rises.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 const FILL = 0xFF
 

@@ -12,14 +12,14 @@
 # Host: the reply byte comes from the TX FIFO; with nothing queued the
 # request byte is echoed. The request byte lands in the RX FIFO.
 
-clock 50MHz
+clock 60MHz
 bitorder msb
 const T_TH   = 2us              # a pulse still low after this long is a 1
 # Reply pulse widths. The rule that starts the width timer runs exactly
-# 7 cycles (140 ns) after the rule that pulls D low: 1 cycle to act and a
-# 6-cycle rule fetch, every time. So the constants are the widths minus 140 ns.
-const T_ZERO = 860ns            # 1 us pulse
-const T_ONE  = 2860ns           # 3 us pulse
+# 7 cycles (116.67 ns) after the rule that pulls D low: 1 cycle to act and a
+# 6-cycle rule fetch, every time. So the constants are the widths minus 7 cycles.
+const T_ZERO = 883.33ns         # 1 us pulse: 60 - 7 = 53 cycles
+const T_ONE  = 2883.33ns        # 3 us pulse: 180 - 7 = 173 cycles
 
 pin d = uio[4] open-drain idle z
 pin f = in[4]

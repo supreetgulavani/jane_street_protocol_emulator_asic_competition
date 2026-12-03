@@ -3,7 +3,7 @@
 # one bit apart -> check the stop bit. A bad stop bit raises ERROR.
 # Host: EVT is raised per byte; read bytes from the RX FIFO.
 
-clock 50MHz
+clock 60MHz
 bitorder lsb
 const BIT  = 115200 baud
 const HALF = 115200 baud / 2
