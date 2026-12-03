@@ -10,10 +10,11 @@ pass-through and the link register.
 `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance `u_core.u_frame.u_sram`): a byte write
 uses the macro's bit mask, a read picks the byte from the 64-bit word. With the
 model, compiler ops and `test/test_frame.py` (host access with wrap-around, rule
-ops, and a minimum-size Ethernet frame from buffer to buffer). A 1024x8 macro was
-tried first: its harden failed LVS because the power-stripe step's column
-allocation shorted VPWR to VGND on that macro; the 256x64 is the type the step
-already powers correctly. It costs 43,762 um2 more (3.6% of the tile) and about
+ops, and a minimum-size Ethernet frame from buffer to buffer). A 1 KB 1024x8
+macro was tried first; its harden shorted VPWR to VGND, which was blamed on the
+macro, but the cause was the placement: the gap between the two macros was
+narrower than one stripe pitch (see `docs/hardening.md`). The 256x64 stays, as
+it holds full Ethernet frames. Against the 1024x8 it costs 43,762 um2 more (3.6% of the tile) and about
 3x the energy per access (49.6 / 63.4 pJ read / write against 15.6 / 19.9),
 about 0.1 mW for Ethernet at full rate both ways, and holds full 1518-byte frames.
 

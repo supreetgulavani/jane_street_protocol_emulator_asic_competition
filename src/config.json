@@ -47,13 +47,16 @@
   "//": "x = 3.36 puts the macro's power columns right under the PDN stripes (FP_PDN_* below).",
   "//": "The instance name is the flattened path u_core.u_mem.u_sram.",
   "//": "The frame buffer (u_core.u_frame.u_sram) is a second instance of the same macro, to the",
-  "//": "right, also flipped, on the stripe grid: x = 3.36 + 72 x 11.24 = 812.64 (ends at 1597.12).",
-  "//": "A 1024x8 macro was tried first: the stripe step's column allocation shorted VPWR to VGND on it.",
+  "//": "right, also flipped, on the stripe grid: x = 3.36 + 19 x 44.96 = 857.60 (ends at 1642.08).",
+  "//": "The gap between the macros (787.84 to 857.60) must hold a whole tile stripe pair (VPWR 818.31,",
+  "//": "VGND 823.93). At 812.64 the gap was narrower than one pitch: pdngen's channel repair put a",
+  "//": "1.05 um pair there, 1.44 um apart, and ExtendPowerStripes extended it with 2.1 um rail vias,",
+  "//": "which overlap the VGND stripe: VPWR shorted to VGND (both failed hardens of 3 Dec).",
   "MACROS": {
     "RM_IHPSG13_1P_256x64_c2_bm_bist": {
       "instances": {
         "u_core.u_mem.u_sram": { "location": [3.36, 3.78], "orientation": "FS" },
-        "u_core.u_frame.u_sram": { "location": [812.64, 3.78], "orientation": "FS" }
+        "u_core.u_frame.u_sram": { "location": [857.60, 3.78], "orientation": "FS" }
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x64_c2_bm_bist.gds"],
       "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x64_c2_bm_bist.lef"],

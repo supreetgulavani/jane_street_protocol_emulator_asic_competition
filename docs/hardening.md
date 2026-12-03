@@ -14,10 +14,15 @@ first thing to do next, and the place the plan expects trouble.
   else, so a harden, which defines nothing, always gets the macro. `A_DLY` is
   tied high as the model demands; the BIST port is tied off.
 - A second instance of the same macro (`u_core.u_frame.u_sram`, the 2 KB frame
-  buffer) sits to the right of the rule memory at `[812.64, 3.78]` `FS`, on the
-  stripe grid, with its own power connections. A 1024x8 macro there failed LVS
-  (the stripe step shorted VPWR to VGND on it), so the buffer reuses the type
-  the step is known to handle.
+  buffer) sits to the right of the rule memory at `[857.60, 3.78]` `FS`, one
+  stripe pitch (44.96 um) multiple from the first, with its own power
+  connections. **Keep the gap between macros wide enough for a whole tile
+  stripe pair.** At `812.64` the gap (24.8 um) was narrower than a pitch, so
+  pdngen's channel repair put a 1.05 um VPWR/VGND pair in it, 1.44 um apart;
+  `Project.ExtendPowerStripes` then extended that pair with its 2.1 um rail
+  via stacks, which overlap the VGND stripe. VPWR shorted to VGND: LVS failed
+  with a 1024x8 frame buffer there, and the IR-drop check failed with a
+  256x64. The macro type was never the cause.
 - `src/sram_bb.v` declares the macro as a black box for synthesis and lint.
 - `src/config.json` places the macro and powers it, following
   [TinyTapeout/ttihp-cmos5l-sram-example](https://github.com/TinyTapeout/ttihp-cmos5l-sram-example):
