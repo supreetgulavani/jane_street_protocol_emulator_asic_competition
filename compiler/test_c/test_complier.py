@@ -254,4 +254,4 @@ def test_frame_buffer_ops():
     assert ops == [I.M_PTR, I.M_LOAD, I.M_STORE]
     assert img.consts[I.unpack(img.words[0])["const_idx"]] == 512
     bad("state S:\n  on a rise: load_mem; shift a -> S\n", r"next cycle")
-    bad("state S:\n  on a rise: ptr = 2000 -> S\n", r"1024 bytes")
+    bad("state S:\n  on a rise: ptr = 3000 -> S\n", r"2048 bytes")

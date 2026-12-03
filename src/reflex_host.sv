@@ -51,11 +51,11 @@ module reflex_host (
     output logic        fb_wr_tx,
     output logic        fb_wr_rx,
     output logic [31:0] fb_wdata,
-    input  logic [9:0]  fb_hptr,
+    input  logic [10:0] fb_hptr,
     input  logic [7:0]  fb_hdata,
     input  logic [31:0] fb_tx_cfg,
     input  logic [31:0] fb_rx_cfg,
-    input  logic [10:0] fb_rx_cnt,
+    input  logic [11:0] fb_rx_cnt,
 
     // rule memory, host side
     output logic        mem_wen,
@@ -380,11 +380,11 @@ case (raddr)
 	CSR_CRC_RESIDUE: rdata = crc_residue;
 	CSR_LANE_SYNC:  rdata = {16'd0, lane_sync};
 	CSR_CRC_VALUE:  rdata = crc_value;
-	CSR_FBUF_ADDR:  rdata = {22'd0, fb_hptr};
+	CSR_FBUF_ADDR:  rdata = {21'd0, fb_hptr};
 	CSR_FBUF_DATA:  rdata = {24'd0, fb_hdata};
 	CSR_FBUF_TX:    rdata = fb_tx_cfg;
 	CSR_FBUF_RX:    rdata = fb_rx_cfg;
-	CSR_FBUF_RXCNT: rdata = {21'd0, fb_rx_cnt};
+	CSR_FBUF_RXCNT: rdata = {20'd0, fb_rx_cnt};
 	default:        rdata = 32'd0;
 endcase
 end

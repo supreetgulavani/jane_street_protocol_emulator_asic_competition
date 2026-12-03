@@ -1043,20 +1043,20 @@ class Frame:
         if F.rd_who == self.W_HOST:
             n["hdata"] = F.m_dout
         if exec_ and mem_op == I.M_PTR:
-            n["rptr"] = cval & 0x3FF
+            n["rptr"] = cval & 0x7FF
         if g_rule:
-            n["rptr"] = (F.rptr + 1) & 0x3FF
+            n["rptr"] = (F.rptr + 1) & 0x7FF
             if mem_op == I.M_LOAD:
                 n["rd_who"] = self.W_RULE
         if g_w:
             n["wpend"] = 0
-        if b_push and (F.rx_cfg >> 31) & 1 and F.rx_cnt != 1024:
+        if b_push and (F.rx_cfg >> 31) & 1 and F.rx_cnt != 2048:
             n.update(wpend=1, wbyte=b_byte & 0xFF,
-                     waddr=((F.rx_cfg & 0x3FF) + (F.rx_cnt & 0x3FF)) & 0x3FF,
+                     waddr=((F.rx_cfg & 0x7FF) + (F.rx_cnt & 0x7FF)) & 0x7FF,
                      rx_cnt=F.rx_cnt + 1)
         if g_t:
-            n.update(treq=0, rd_who=self.W_TX, tptr=(F.tptr + 1) & 0x3FF,
-                     tleft=(F.tleft - 1) & 0x7FF, tlast_q=1 if F.tleft == 1 else 0)
+            n.update(treq=0, rd_who=self.W_TX, tptr=(F.tptr + 1) & 0x7FF,
+                     tleft=(F.tleft - 1) & 0xFFF, tlast_q=1 if F.tleft == 1 else 0)
         if b_pop and F.bvalid:
             n["bvalid"] = 0
             if F.tleft != 0:
@@ -1066,14 +1066,14 @@ class Frame:
         if g_hr:
             n.update(hrreq=0, rd_who=self.W_HOST)
         if wr_addr:
-            n.update(hptr=wdata & 0x3FF, hrreq=1)
+            n.update(hptr=wdata & 0x7FF, hrreq=1)
         if wr_data:
-            n.update(hwpend=1, hwbyte=wdata & 0xFF, hwaddr=F.hptr, hptr=(F.hptr + 1) & 0x3FF)
+            n.update(hwpend=1, hwbyte=wdata & 0xFF, hwaddr=F.hptr, hptr=(F.hptr + 1) & 0x7FF)
         if rd_data:
-            n.update(hptr=(F.hptr + 1) & 0x3FF, hrreq=1)
+            n.update(hptr=(F.hptr + 1) & 0x7FF, hrreq=1)
         if wr_tx:
-            n.update(tx_cfg=wdata, tptr=wdata & 0x3FF, tleft=(wdata >> 10) & 0x7FF,
-                     bvalid=0, treq=1 if (wdata >> 10) & 0x7FF else 0)
+            n.update(tx_cfg=wdata, tptr=wdata & 0x7FF, tleft=(wdata >> 11) & 0xFFF,
+                     bvalid=0, treq=1 if (wdata >> 11) & 0xFFF else 0)
         if wr_rx:
             n.update(rx_cfg=wdata, rx_cnt=0, wpend=0)
         # the memory: a write leaves the output register alone

@@ -6,9 +6,16 @@ Ethernet- and CAN-style frames, loopback plus independent decoders). Still to
 do: the 60 MHz switch for real programs, the USB device and 10BASE-T programs,
 pass-through and the link register.
 
-**Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 1 KB (`RM_IHPSG13_1P_1024x8_c2_bm_bist`, instance `u_core.u_frame.u_sram`), with the
+**Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 2 KB, a second
+`RM_IHPSG13_1P_256x64_c2_bm_bist` (instance `u_core.u_frame.u_sram`): a byte write
+uses the macro's bit mask, a read picks the byte from the 64-bit word. With the
 model, compiler ops and `test/test_frame.py` (host access with wrap-around, rule
-ops, and a minimum-size Ethernet frame from buffer to buffer).
+ops, and a minimum-size Ethernet frame from buffer to buffer). A 1024x8 macro was
+tried first: its harden failed LVS because the power-stripe step's column
+allocation shorted VPWR to VGND on that macro; the 256x64 is the type the step
+already powers correctly. It costs 43,762 um2 more (3.6% of the tile) and about
+3x the energy per access (49.6 / 63.4 pJ read / write against 15.6 / 19.9),
+about 0.1 mW for Ethernet at full rate both ways, and holds full 1518-byte frames.
 
 ## Why
 
@@ -32,8 +39,7 @@ lane does *every bit*.
    cycles at 50 MHz, which no counter can make; at 60 MHz it is 3. The first
    harden has 11.2 ns of slow-corner slack at 20 ns, so 16.7 ns leaves about
    8 ns. Programs say `clock 60MHz`; the compiler converts every time.
-2. **A second SRAM macro, 1024x8** (`RM_IHPSG13_1P_1024x8_c2_bm_bist`,
-   146.88 x 336.46 um) as the lane's frame buffer, in the empty right half of
+2. **A second SRAM macro** (built as a second 256x64, 2 KB; see Status) as the lane's frame buffer, in the empty right half of
    the tile. Ethernet runs at 1.25 MB/s, more than the host link (about
    0.75 MB/s streaming) and much more than an 8-byte FIFO can absorb, so a
    frame is staged in memory: the host writes it beforehand, the lane sends
@@ -105,10 +111,10 @@ Registers (15 and 16 are the stream commands):
 | 19, 20, 21 | CRC_POLY, CRC_INIT, CRC_RESIDUE | 32 bits each |
 | 22 | LANE_SYNC | [7:0] sync byte, [8] RX hunts for it, [12:9] TX and [15:13] RX bytes at the start not covered by the CRC |
 | 23 | CRC_VALUE | read: the RX CRC |
-| 24 | FBUF_ADDR | [9:0] host pointer into the frame buffer |
+| 24 | FBUF_ADDR | [10:0] host pointer into the frame buffer |
 | 25 | FBUF_DATA | write: mem[ptr++] ← [7:0]; read: mem[ptr], then ptr++ |
-| 26 | FBUF_TX | [9:0] base, [20:10] length, [31] the lane transmits from the buffer (writing it rearms the frame) |
-| 27 | FBUF_RX | [9:0] base, [31] the lane receives into the buffer (writing it clears the count) |
+| 26 | FBUF_TX | [10:0] base, [22:11] length, [31] the lane transmits from the buffer (writing it rearms the frame) |
+| 27 | FBUF_RX | [10:0] base, [31] the lane receives into the buffer (writing it clears the count) |
 | 28 | FBUF_RXCNT | read: bytes received since FBUF_RX was written |
 
 The buffer's one memory port is shared in a fixed order: the executing rule

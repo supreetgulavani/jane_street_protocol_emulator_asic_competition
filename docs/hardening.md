@@ -13,11 +13,12 @@ first thing to do next, and the place the plan expects trouble.
   and `REFLEX_BEHAV_MEM` (flop memory, `make sim MEM=behav`) select anything
   else, so a harden, which defines nothing, always gets the macro. `A_DLY` is
   tied high as the model demands; the BIST port is tied off.
-- A second macro, `RM_IHPSG13_1P_1024x8_c2_bm_bist` (instance
-  `u_core.u_frame.u_sram`, the frame buffer), sits to the right of the rule
-  memory at `[812.64, 3.78]` `FS`, on the stripe grid, with its own power
-  connections.
-- `src/sram_bb.v` declares both macros as black boxes for synthesis and lint.
+- A second instance of the same macro (`u_core.u_frame.u_sram`, the 2 KB frame
+  buffer) sits to the right of the rule memory at `[812.64, 3.78]` `FS`, on the
+  stripe grid, with its own power connections. A 1024x8 macro there failed LVS
+  (the stripe step shorted VPWR to VGND on it), so the buffer reuses the type
+  the step is known to handle.
+- `src/sram_bb.v` declares the macro as a black box for synthesis and lint.
 - `src/config.json` places the macro and powers it, following
   [TinyTapeout/ttihp-cmos5l-sram-example](https://github.com/TinyTapeout/ttihp-cmos5l-sram-example):
   macro views for the typical, fast and slow corners, location `[3.36, 3.78]`

@@ -70,14 +70,14 @@ logic        overrun;
 // timers
 logic [15:0] now, meas;
 logic [7:0]  cval_lo;
-logic [9:0]  cval10;
+logic [10:0] cval11;
 
 // frame buffer
 logic        fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx;
 logic [31:0] fb_wdata, fb_tx_cfg, fb_rx_cfg;
-logic [9:0]  fb_hptr;
+logic [10:0] fb_hptr;
 logic [7:0]  fb_hdata, sr_next, mem_data;
-logic [10:0] fb_rx_cnt;
+logic [11:0] fb_rx_cnt;
 logic        mem_load, b_pop, b_empty, b_push;
 logic [8:0]  b_head;
 // the lane's view of its byte source and sink: TX FIFO or frame buffer
@@ -175,7 +175,7 @@ logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
                           sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, crc_value, fb_hptr, fb_hdata,
-                          fb_tx_cfg[30:21], fb_rx_cfg[30:10], fb_rx_cnt, f_host[383:370]};
+                          fb_tx_cfg[30:23], fb_rx_cfg[30:11], fb_rx_cnt, f_host[383:370]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -383,7 +383,7 @@ reflex_timer u_timer (
 	.const_wdata(const_wdata),
 	.const_rdata(const_rdata),
 	.cval_lo    (cval_lo),
-	.cval10     (cval10),
+	.cval11     (cval11),
 	.tmr_evt    (tmr_evt),
 	.tmr_clr    (tmr_clr),
 	.run_a      (run_a),
@@ -470,7 +470,7 @@ reflex_frame u_frame (
 	.rx_cnt  (fb_rx_cnt),
 	.exec    (exec),
 	.mem_op  (a_mem_op),
-	.cval    (cval10),
+	.cval    (cval11),
 	.sr_n    (sr_next),
 	.sr_load (mem_load),
 	.sr_data (mem_data),

@@ -29,7 +29,6 @@ PROJECT_SOURCES = tt_um_supreetgulavani_reflex.sv \
 # IHP's behavioural model of the SRAM macro (RTL and gate-level simulation).
 # SIM also skips the macro's black-box declaration in src/sram_bb.v.
 SRAM_MODEL = $(CURDIR)/sram_model/RM_IHPSG13_1P_256x64_c2_bm_bist.v \
-             $(CURDIR)/sram_model/RM_IHPSG13_1P_1024x8_c2_bm_bist.v \
              $(CURDIR)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
 COMPILE_ARGS += -DSIM -DFUNCTIONAL
 
