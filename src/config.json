@@ -61,7 +61,10 @@
         "u_core.u_frame.u_sram": { "location": [857.60, 3.78], "orientation": "FS" }
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x64_c2_bm_bist.gds"],
-      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x64_c2_bm_bist.lef"],
+      "//": "The PDK's LEF without the Metal4 obstructions in the VDD!/VDDARRAY! column gaps (no metal",
+      "//": "there in the GDS): see src/sram/make_lef.py. LibreLane 3.1.0.dev8's power-grid check counts",
+      "//": "the VPWR stripes crossing those gaps as shorts. The GDS and timing views stay the PDK's.",
+      "lef": ["dir::sram/RM_IHPSG13_1P_256x64_c2_bm_bist.lef"],
       "lib": {
         "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x64_c2_bm_bist_typ_1p20V_25C.lib"],
         "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x64_c2_bm_bist_fast_1p32V_m55C.lib"],

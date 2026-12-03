@@ -28,17 +28,27 @@ first thing to do next, and the place the plan expects trouble.
   Metal2 to Metal4, and the macro's LEF covers just 46% of it in Metal4, so the
   detailed router parked wires in those gaps beside the power stripes. It was
   down to 4 violations after 3 iterations, then spent 60 more (1 h 47 min) on
-  6 shorts over the rule memory and failed. The IR-drop check then listed 33
-  "shorted to instance" lines per macro: stripes crossing the macro's Metal4
-  obstruction, which exist in every harden and are printed only when the check
-  fails for another reason.
+  6 shorts over the rule memory and failed.
 - With only the macros blocked, the next harden still had 10 shorts on the
   same two nets (`_07801_`, `_08669_`): their global routes run well above the
   macros, but the detailed router, unable to clear a violation there, detoured
   them down the tile's left edge and along the 3.78 um strip under the macros.
   That strip is blocked on Metal2 to Metal4 as well, and `PL_TARGET_DENSITY_PCT`
   is 50 instead of 60 (global routing had ended with 68 overflowed Metal3
-  gcells; the tile is 35% used).
+  gcells; the tile is 35% used). Routing then came out clean in 25 minutes.
+- **The SRAM LEF is a local copy** (`src/sram/`, written by
+  `src/sram/make_lef.py`). Tiny Tapeout moved the `ttihp27a` action to
+  LibreLane 3.1.0.dev8 on 3 Dec 2026, three minutes before the first of these
+  hardens, and its OpenROAD power-grid check now counts any power shape over a
+  macro's LEF obstruction as a short. Each VDD column of the SRAM is VDD! below
+  and VDDARRAY! above a gap at y 39.085 to 45.205, and the LEF fills the gap
+  with a Metal4 obstruction; the VPWR stripe on the column crosses it, giving
+  33 "shorted to instance" errors per SRAM. The macro's GDS has no Metal4 in
+  any of those gaps (checked shape by shape for all 66), and both supplies are
+  VPWR here, so the copy drops those 64 obstructions and nothing else. The GDS
+  and timing views are still the PDK's; signal routing over the macros stays
+  blocked by `ROUTING_OBSTRUCTIONS`. An older LVS could not have caught a real
+  short there either, as Magic extracts the SRAM from its LEF.
 - `src/sram_bb.v` declares the macro as a black box for synthesis and lint.
 - `src/config.json` places the macro and powers it, following
   [TinyTapeout/ttihp-cmos5l-sram-example](https://github.com/TinyTapeout/ttihp-cmos5l-sram-example):
