@@ -37,9 +37,9 @@ reach: smtbmc yices
 bmc: smtbmc yices
 
 [script]
-prove: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv reflex_lane.sv
-bmc: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv reflex_lane.sv
-reach: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST -DFORMAL_REACH reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv reflex_lane.sv
+prove: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv reflex_lane.sv reflex_frame.sv
+bmc: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv reflex_lane.sv reflex_frame.sv
+reach: read_verilog -formal -sv -DFORMAL -DFORMAL_NO_HOST -DFORMAL_REACH reflex_core.sv reflex_host.sv reflex_seq.sv reflex_rules.sv reflex_io.sv reflex_timer.sv reflex_data.sv reflex_mem.sv reflex_lane.sv reflex_frame.sv
 hierarchy -top reflex_core
 prep -top reflex_core
 
@@ -53,3 +53,4 @@ prep -top reflex_core
 ../src/reflex_data.sv
 ../src/reflex_mem.sv
 ../src/reflex_lane.sv
+../src/reflex_frame.sv

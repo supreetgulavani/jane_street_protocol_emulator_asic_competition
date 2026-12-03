@@ -45,6 +45,11 @@ def random_program(rnd):
                 f["qual_en"] = 0
             if rnd.random() < 0.6:
                 f["tmr_cond"] = 0
+            # The frame buffer is never written here, and an unwritten SRAM byte
+            # is undefined in the RTL (X) but 0 in the model; so random programs
+            # set the pointer and store, but never load_mem. Lane ops stay random.
+            if f["mem_op"] == I.M_LOAD:
+                f["mem_op"] = I.M_STORE
             words.append(I.pack(**f))
     consts = [rnd.choice([0, 1, 2, 3, 5, 9, 17, 40, 200, rnd.getrandbits(16)])
               for _ in range(16)]

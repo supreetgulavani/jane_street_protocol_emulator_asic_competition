@@ -59,6 +59,7 @@ and the error.
 | `cnt = <n>`, `cnt--` | |
 | `timer A\|B = <const>\|meas\|meas/2\|meas*2`, `timer A\|B += <const>` (from the previous deadline: no drift), `stop A\|B`, `capture` | one timer per rule |
 | `lane tx`, `lane tx_crc`, `lane abort`, `lane rx`, `lane rx_stop`, `crc reset` | one per rule; needs a `lane` line |
+| `ptr = <const>`, `load_mem`, `store_mem` | frame buffer, one per rule; `load_mem` takes no other data op |
 | `event`, `error`, `halt` | flags |
 
 **Branch:** `| cnt==0 -> S`, `| cnt!=0 -> S`, `| sample==1 -> S`,

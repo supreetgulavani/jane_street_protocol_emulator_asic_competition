@@ -40,6 +40,11 @@ module reflex_data (
     input  logic        lane_push,
     input  logic [7:0]  lane_byte,
     output logic [8:0]  tx_head,      // the TX FIFO's oldest entry {last, byte}
+    // frame buffer: a load_mem returns its byte into sr one cycle later
+    // (never an EXEC cycle), and store_mem writes sr_n
+    input  logic        mem_load,
+    input  logic [7:0]  mem_data,
+    output logic [7:0]  sr_next,
     output logic [9:0]  rx_rdata,     // {valid, last, byte}
 
     output logic        bit_pre,
@@ -155,6 +160,7 @@ end
 end
 
 assign bit_post = cfg_msb_first ? sr_n[7] : sr_n[0];
+assign sr_next  = sr_n;
 
 always_comb begin
 cnt_n = cnt;
@@ -191,7 +197,7 @@ end else if (init) begin
 	cnt    <= 8'd0;
 	last_q <= 1'b0;
 end else begin
-	sr     <= sr_n;
+	sr     <= mem_load ? mem_data : sr_n;
 	cnt    <= cnt_n;
 	last_q <= last_n;
 end

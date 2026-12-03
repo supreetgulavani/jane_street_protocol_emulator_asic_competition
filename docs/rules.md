@@ -22,7 +22,8 @@ that never fires, so unprogrammed slots are harmless.
 | 45:42 | `const_idx` | constant table index used by this rule |
 | 51:46 | `next` | next state; when the branch condition holds, `next \| 1` instead |
 | 54:52 | `lane_op` | serial lane operation (`docs/lane.md`) |
-| 57:55 | `rsvd` | reserved, zero (frame buffer and link register, planned) |
+| 56:55 | `mem_op` | frame buffer: 1 ptr ← constant, 2 load_mem, 3 store_mem (`docs/lane.md`) |
+| 57 | `rsvd` | reserved, zero (link register, planned) |
 | 59:58 | `alt_cond` | 0 never, 1 counter is zero after this rule, 2 sampled bit is 1, 3 match after this rule |
 | 60 | `f_event` | set EVT |
 | 61 | `f_error` | set the rule error flag (ERROR pin) |

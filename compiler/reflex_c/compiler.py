@@ -504,7 +504,7 @@ class _Compiler:
         head, body = s[3:].split(":", 1)
         f = dict(src=0, evt=0, qual_en=0, qual_src=0, qual_lvl=0, tmr_cond=0,
                  p1_ch=0, p1_op=0, p2_ch=0, p2_op=0, data_op=0, smp_src=0,
-                 cnt_op=0, tmr_op=0, const_idx=0, alt_cond=0, lane_op=0,
+                 cnt_op=0, tmr_op=0, const_idx=0, alt_cond=0, lane_op=0, mem_op=0,
                  f_event=0, f_error=0, f_halt=0, f_alt_only=0)
         r.f = f
 
@@ -758,6 +758,16 @@ class _Compiler:
         if m := re.fullmatch(r"sample\s+(\w+)", a):
             smp.append(smp_of(m.group(1)))
             return
+        if m := re.fullmatch(r"ptr\s*=\s*(\S+)", a):
+            set_once("mem_op", I.M_PTR, "frame buffer operation")
+            v = use_const(m.group(1), "ptr")
+            if v >= I.FBUF_SIZE:
+                self.err(f"ptr = {m.group(1)}: the frame buffer has {I.FBUF_SIZE} bytes")
+            return
+        if a in ("load_mem", "store_mem"):
+            set_once("mem_op", I.M_LOAD if a == "load_mem" else I.M_STORE,
+                     "frame buffer operation")
+            return
         lane_ops = {"lane tx": I.L_TX, "lane tx_crc": I.L_TX_CRC, "lane abort": I.L_ABORT,
                     "lane rx": I.L_RX, "lane rx_stop": I.L_RX_STOP, "crc reset": I.L_CRC_RESET}
         if " ".join(a.split()) in lane_ops:
@@ -901,6 +911,12 @@ class _Compiler:
                         self.err(f"unknown state '{nm}'", r.line)
 
         self.state_num = self.allocate_states()
+        for st in self.states:
+            for r in st.rules:
+                if r.f.get("mem_op") == I.M_LOAD and r.f["data_op"]:
+                    self.err("load_mem puts its byte into the shift register in the next "
+                             "cycle, so a data operation in the same rule would be "
+                             "overwritten; put it in the next rule", r.line)
         if self.lane is None:
             for st in self.states:
                 for r in st.rules:

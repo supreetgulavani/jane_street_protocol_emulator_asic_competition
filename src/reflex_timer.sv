@@ -26,6 +26,7 @@ module reflex_timer (
 	output logic [15:0] const_rdata,
 
 	output logic [7:0]  cval_lo,      // const[const_idx][7:0], for the data path
+	output logic [9:0]  cval10,       // const[const_idx][9:0], for the frame pointer
 	output logic [1:0]  tmr_evt,      // {B, A} live expiry event
 	output logic [1:0]  tmr_clr,      // {B, A} reloaded or stopped this cycle
 	output logic        run_a,
@@ -54,6 +55,7 @@ end
 logic [15:0] cval;
 assign cval        = const_tab[const_idx];
 assign cval_lo     = cval[7:0];
+assign cval10      = cval[9:0];
 assign const_rdata = const_tab[const_addr];
 
 // ------------------------------------------------------------ op decode

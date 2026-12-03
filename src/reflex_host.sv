@@ -44,6 +44,19 @@ module reflex_host (
     output logic [15:0] lane_sync,
     input  logic [31:0] crc_value,
 
+    // frame buffer (reflex_frame owns its registers; the host decodes them)
+    output logic        fb_wr_addr,
+    output logic        fb_wr_data,
+    output logic        fb_rd_data,
+    output logic        fb_wr_tx,
+    output logic        fb_wr_rx,
+    output logic [31:0] fb_wdata,
+    input  logic [9:0]  fb_hptr,
+    input  logic [7:0]  fb_hdata,
+    input  logic [31:0] fb_tx_cfg,
+    input  logic [31:0] fb_rx_cfg,
+    input  logic [10:0] fb_rx_cnt,
+
     // rule memory, host side
     output logic        mem_wen,
     output logic        mem_ren,
@@ -91,7 +104,8 @@ localparam logic [6:0] CSR_CTRL = 7'd0, CSR_STATUS = 7'd1, CSR_RULE_ADDR = 7'd2,
 						// 15 and 16 are the stream commands 0x8F/0x0F and 0x90
 						CSR_LANE_CFG = 7'd17, CSR_LANE_BIT = 7'd18, CSR_CRC_POLY = 7'd19,
 						CSR_CRC_INIT = 7'd20, CSR_CRC_RESIDUE = 7'd21, CSR_LANE_SYNC = 7'd22,
-						CSR_CRC_VALUE = 7'd23;
+						CSR_CRC_VALUE = 7'd23, CSR_FBUF_ADDR = 7'd24, CSR_FBUF_DATA = 7'd25,
+						CSR_FBUF_TX = 7'd26, CSR_FBUF_RX = 7'd27, CSR_FBUF_RXCNT = 7'd28;
 localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
 
 //serial front
@@ -239,6 +253,13 @@ always_ff @(posedge clk) begin
 end
 assign mem_din  = {wdata, rule_lo};
 
+assign fb_wr_addr = csr_we & (waddr == CSR_FBUF_ADDR);
+assign fb_wr_data = csr_we & (waddr == CSR_FBUF_DATA);
+assign fb_rd_data = csr_re & (raddr == CSR_FBUF_DATA);
+assign fb_wr_tx   = csr_we & (waddr == CSR_FBUF_TX);
+assign fb_wr_rx   = csr_we & (waddr == CSR_FBUF_RX);
+assign fb_wdata   = wdata;
+
 assign const_we    = csr_we & (waddr == CSR_CONST_DATA);
 assign const_wdata = wdata[15:0];
 
@@ -359,6 +380,11 @@ case (raddr)
 	CSR_CRC_RESIDUE: rdata = crc_residue;
 	CSR_LANE_SYNC:  rdata = {16'd0, lane_sync};
 	CSR_CRC_VALUE:  rdata = crc_value;
+	CSR_FBUF_ADDR:  rdata = {22'd0, fb_hptr};
+	CSR_FBUF_DATA:  rdata = {24'd0, fb_hdata};
+	CSR_FBUF_TX:    rdata = fb_tx_cfg;
+	CSR_FBUF_RX:    rdata = fb_rx_cfg;
+	CSR_FBUF_RXCNT: rdata = {21'd0, fb_rx_cnt};
 	default:        rdata = 32'd0;
 endcase
 end

@@ -48,7 +48,7 @@ def test_examples_compile_without_warnings(path):
 def test_pack_unpack_roundtrip():
     f = dict(src=17, evt=1, qual_en=1, qual_src=13, qual_lvl=1, tmr_cond=3, p1_ch=12,
              p1_op=6, p2_ch=3, p2_op=4, data_op=5, smp_src=15, cnt_op=3, tmr_op=11,
-             const_idx=9, next=63, lane_op=6, rsvd=5, alt_cond=2, f_event=1, f_error=0,
+             const_idx=9, next=63, lane_op=6, mem_op=2, rsvd=1, alt_cond=2, f_event=1, f_error=0,
              f_halt=1, f_alt_only=1)
     assert I.unpack(I.pack(**f)) == f
     with pytest.raises(ValueError):
@@ -243,3 +243,15 @@ def test_lane_line_and_ops():
     bad("lane code manchester rate 10MHz tx y\nstate S:\n  on a rise: lane tx\n",
         r"whole number")                                              # 50 MHz: 2.5 cycles
     bad("state S:\n  on a rise: lane tx\n", r"no 'lane' line")
+
+
+def test_frame_buffer_ops():
+    img = compile_text(HDR + "const BASE = 512\n"
+                       "state S:\n  on a rise: ptr = BASE -> T\n"
+                       "state T:\n  on a rise: load_mem -> U\n"
+                       "state U:\n  on a rise: load 0x5A; store_mem -> S\n")
+    ops = [I.unpack(img.words[4 * k])["mem_op"] for k in range(3)]
+    assert ops == [I.M_PTR, I.M_LOAD, I.M_STORE]
+    assert img.consts[I.unpack(img.words[0])["const_idx"]] == 512
+    bad("state S:\n  on a rise: load_mem; shift a -> S\n", r"next cycle")
+    bad("state S:\n  on a rise: ptr = 2000 -> S\n", r"1024 bytes")

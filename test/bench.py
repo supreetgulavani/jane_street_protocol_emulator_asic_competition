@@ -170,6 +170,16 @@ class Bench:
             tag = I.FIFO_LAST if (last and k == len(data) - 1) else 0
             await self.csr_write(I.CSR_TX_FIFO, b | tag)
 
+    async def fbuf_write(self, addr, data):
+        """Write bytes into the frame buffer from 'addr' (auto-increment, wraps at 1 KB)."""
+        await self.csr_write(I.CSR_FBUF_ADDR, addr)
+        for v in data:
+            await self.csr_write(I.CSR_FBUF_DATA, v)
+
+    async def fbuf_read(self, addr, n):
+        await self.csr_write(I.CSR_FBUF_ADDR, addr)
+        return [(await self.csr_read(I.CSR_FBUF_DATA)) & 0xFF for _ in range(n)]
+
     async def stream(self, cmd, slots):
         """One streaming frame: the command byte, then one 10-TCK slot per entry
         of 'slots'. Each entry is None (an idle slot) or (byte, last). 'slots'

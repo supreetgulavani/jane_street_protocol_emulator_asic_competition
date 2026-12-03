@@ -46,6 +46,8 @@
   "//": "left, flipped (FS) so that its pins (on its bottom edge) face up towards the logic.",
   "//": "x = 3.36 puts the macro's power columns right under the PDN stripes (FP_PDN_* below).",
   "//": "The instance name is the flattened path u_core.u_mem.u_sram.",
+  "//": "The frame buffer (1024x8, 146.88 x 336.46 um, u_core.u_frame.u_sram) sits to its right,",
+  "//": "also at the bottom and flipped, on the stripe grid: x = 3.36 + 72 x 11.24 = 812.64.",
   "MACROS": {
     "RM_IHPSG13_1P_256x64_c2_bm_bist": {
       "instances": {
@@ -58,13 +60,27 @@
         "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x64_c2_bm_bist_fast_1p32V_m55C.lib"],
         "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x64_c2_bm_bist_slow_1p08V_125C.lib"]
       }
+    },
+    "RM_IHPSG13_1P_1024x8_c2_bm_bist": {
+      "instances": {
+        "u_core.u_frame.u_sram": { "location": [812.64, 3.78], "orientation": "FS" }
+      },
+      "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_1024x8_c2_bm_bist.gds"],
+      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_1024x8_c2_bm_bist.lef"],
+      "lib": {
+        "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_1024x8_c2_bm_bist_typ_1p20V_25C.lib"],
+        "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_1024x8_c2_bm_bist_fast_1p32V_m55C.lib"],
+        "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_1024x8_c2_bm_bist_slow_1p08V_125C.lib"]
+      }
     }
   },
 
   "//": "The SRAM has two supply rails (VDD!, VDDARRAY!) and one ground rail (VSS!).",
   "PDN_MACRO_CONNECTIONS": [
     "u_core.u_mem.u_sram VPWR VGND VDD! VSS!",
-    "u_core.u_mem.u_sram VPWR VGND VDDARRAY! VSS!"
+    "u_core.u_mem.u_sram VPWR VGND VDDARRAY! VSS!",
+    "u_core.u_frame.u_sram VPWR VGND VDD! VSS!",
+    "u_core.u_frame.u_sram VPWR VGND VDDARRAY! VSS!"
   ],
 
   "//": "PDN: skip connecting the SRAM by pdngen; it is powered by ExtendPowerStripes instead.",

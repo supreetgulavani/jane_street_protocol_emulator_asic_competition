@@ -42,7 +42,8 @@ FIELDS = {
     "const_idx": (42, 4),
     "next":      (46, 6),
     "lane_op":   (52, 3),   # serial lane operation (bits freed by next | 1)
-    "rsvd":      (55, 3),   # reserved: frame buffer and link register. Zero today.
+    "mem_op":    (55, 2),   # frame buffer: 1 ptr <- const, 2 sr <- mem[ptr++], 3 mem[ptr++] <- sr
+    "rsvd":      (57, 1),   # reserved: link register (item 10). Zero today.
     "alt_cond":  (58, 2),
     "f_event":   (60, 1),
     "f_error":   (61, 1),
@@ -95,6 +96,11 @@ STREAM_SLOT = 10
 # serial lane (docs/lane.md)
 CSR_LANE_CFG, CSR_LANE_BIT, CSR_CRC_POLY, CSR_CRC_INIT = 17, 18, 19, 20
 CSR_CRC_RESIDUE, CSR_LANE_SYNC, CSR_CRC_VALUE = 21, 22, 23
+# frame buffer: 1 KB beside the lane (src/reflex_frame.sv)
+CSR_FBUF_ADDR, CSR_FBUF_DATA, CSR_FBUF_TX, CSR_FBUF_RX, CSR_FBUF_RXCNT = 24, 25, 26, 27, 28
+FBUF_SIZE = 1024
+FBUF_LANE = 1 << 31      # FBUF_TX / FBUF_RX: the lane uses the buffer instead of the FIFO
+M_NONE, M_PTR, M_LOAD, M_STORE = range(4)
 L_NONE, L_TX, L_TX_CRC, L_ABORT, L_RX, L_RX_STOP, L_CRC_RESET = range(7)
 LC_NRZ, LC_NRZI, LC_MAN = 0, 1, 2              # line codes
 LS_NONE, LS_ONES, LS_EQUAL = 0, 1, 2           # stuffing

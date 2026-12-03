@@ -3,8 +3,12 @@
 **Status: lane core built and tested (2 Dec 2026)**: `src/reflex_lane.sv`, the
 reference model, the compiler's `lane` line, and `test/test_lane.py` (USB-,
 Ethernet- and CAN-style frames, loopback plus independent decoders). Still to
-do: the frame buffer, the 60 MHz switch for real programs, the USB device and
-10BASE-T programs, pass-through and the link register.
+do: the 60 MHz switch for real programs, the USB device and 10BASE-T programs,
+pass-through and the link register.
+
+**Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 1 KB (`RM_IHPSG13_1P_1024x8_c2_bm_bist`, instance `u_core.u_frame.u_sram`), with the
+model, compiler ops and `test/test_frame.py` (host access with wrap-around, rule
+ops, and a minimum-size Ethernet frame from buffer to buffer).
 
 ## Why
 
@@ -73,7 +77,8 @@ The 6 rule bits freed by the re-encoding (57:52) become:
 | Bits | Field | Values |
 |---|---|---|
 | 54:52 | `lane_op` | **built:** 0 none, 1 TX (`lane tx`), 2 TX with CRC appended (`lane tx_crc`), 3 abort (`lane abort`), 4 RX (`lane rx`), 5 RX stop (`lane rx_stop`), 6 CRC reset (`crc reset`), 7 free (pass-through, item 12) |
-| 57:55 | `rsvd` | planned: frame pointer and memory ops (2 bits), link register call (1 bit) |
+| 56:55 | `mem_op` | **built:** 0 none, 1 `ptr = <const>`, 2 `load_mem` (sr ← mem[ptr++], visible from the next cycle; no other data op in that rule), 3 `store_mem` (mem[ptr++] ← sr after this rule's data op) |
+| 57 | `rsvd` | planned: link register call (item 10) |
 
 TX takes bytes from the TX FIFO until it has sent the byte tagged `last`,
 then appends the CRC (with `lane tx_crc`) and the end pattern. A TX FIFO that
@@ -100,6 +105,16 @@ Registers (15 and 16 are the stream commands):
 | 19, 20, 21 | CRC_POLY, CRC_INIT, CRC_RESIDUE | 32 bits each |
 | 22 | LANE_SYNC | [7:0] sync byte, [8] RX hunts for it, [12:9] TX and [15:13] RX bytes at the start not covered by the CRC |
 | 23 | CRC_VALUE | read: the RX CRC |
+| 24 | FBUF_ADDR | [9:0] host pointer into the frame buffer |
+| 25 | FBUF_DATA | write: mem[ptr++] ← [7:0]; read: mem[ptr], then ptr++ |
+| 26 | FBUF_TX | [9:0] base, [20:10] length, [31] the lane transmits from the buffer (writing it rearms the frame) |
+| 27 | FBUF_RX | [9:0] base, [31] the lane receives into the buffer (writing it clears the count) |
+| 28 | FBUF_RXCNT | read: bytes received since FBUF_RX was written |
+
+The buffer's one memory port is shared in a fixed order: the executing rule
+first (so a program's timing never depends on the rest), then lane RX
+writes (through a one-byte holding register), lane TX reads (prefetched one
+byte ahead), host writes, host reads.
 
 The compiler writes all of these from one line, for example
 

@@ -70,6 +70,20 @@ logic        overrun;
 // timers
 logic [15:0] now, meas;
 logic [7:0]  cval_lo;
+logic [9:0]  cval10;
+
+// frame buffer
+logic        fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx;
+logic [31:0] fb_wdata, fb_tx_cfg, fb_rx_cfg;
+logic [9:0]  fb_hptr;
+logic [7:0]  fb_hdata, sr_next, mem_data;
+logic [10:0] fb_rx_cnt;
+logic        mem_load, b_pop, b_empty, b_push;
+logic [8:0]  b_head;
+// the lane's view of its byte source and sink: TX FIFO or frame buffer
+logic        ln_tx_empty, ln_tx_pop, ln_rx_push;
+logic [8:0]  ln_tx_head;
+logic [7:0]  ln_rx_byte;
 logic [1:0]  tmr_evt, tmr_clr;
 logic        run_a, run_b, tmr_late;
 
@@ -99,7 +113,8 @@ logic [2:0] a_p1_op, a_p2_op, a_data_op;
 logic [1:0] a_cnt_op, a_alt_cond;
 logic [5:0] a_next;
 logic [2:0] a_lane_op;       // act[54:52]: serial lane operation
-logic [2:0] a_rsvd;          // act[57:55], reserved (frame buffer, link register)
+logic [1:0] a_mem_op;        // act[56:55]: frame buffer: 1 ptr, 2 load_mem, 3 store_mem
+logic       a_rsvd;          // act[57], reserved (link register)
 logic       a_f_event, a_f_error, a_f_halt, a_f_alt_only;
 
 assign a_p1_ch      = act[18:15];
@@ -113,7 +128,8 @@ assign a_tmr_op     = act[41:38];
 assign a_const_idx  = act[45:42];
 assign a_next       = act[51:46];
 assign a_lane_op    = act[54:52];
-assign a_rsvd       = act[57:55];
+assign a_mem_op     = act[56:55];
+assign a_rsvd       = act[57];
 assign a_alt_cond   = act[59:58];
 assign a_f_event    = act[60];
 assign a_f_error    = act[61];
@@ -153,11 +169,13 @@ assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		cfg_init_val, cfg_msb_first, cfg_match, cfg_mask, h_mem_wen, h_mem_ren,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
 		rx_pop, cfg_filter, lane_cfg, lane_period, crc_poly, crc_init, crc_residue,
-		lane_sync} = f_host[332:0];
+		lane_sync, fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx,
+		fb_wdata} = f_host[369:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
-                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, crc_value, f_host[383:333]};
+                          sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, crc_value, fb_hptr, fb_hdata,
+                          fb_tx_cfg[30:21], fb_rx_cfg[30:10], fb_rx_cnt, f_host[383:370]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -186,6 +204,17 @@ reflex_host u_host (
 	.crc_residue  (crc_residue),
 	.lane_sync    (lane_sync),
 	.crc_value    (crc_value),
+	.fb_wr_addr   (fb_wr_addr),
+	.fb_wr_data   (fb_wr_data),
+	.fb_rd_data   (fb_rd_data),
+	.fb_wr_tx     (fb_wr_tx),
+	.fb_wr_rx     (fb_wr_rx),
+	.fb_wdata     (fb_wdata),
+	.fb_hptr      (fb_hptr),
+	.fb_hdata     (fb_hdata),
+	.fb_tx_cfg    (fb_tx_cfg),
+	.fb_rx_cfg    (fb_rx_cfg),
+	.fb_rx_cnt    (fb_rx_cnt),
 	.mem_wen      (h_mem_wen),
 	.mem_ren      (h_mem_ren),
 	.mem_addr     (h_mem_addr),
@@ -305,11 +334,11 @@ reflex_lane u_lane (
 	.sync     (lane_sync),
 	.exec     (exec),
 	.op       (a_lane_op),
-	.tx_empty (tx_empty),
-	.tx_head  (tx_head),
-	.tx_pop   (lane_pop),
-	.rx_push  (lane_push),
-	.rx_byte  (lane_byte),
+	.tx_empty (ln_tx_empty),
+	.tx_head  (ln_tx_head),
+	.tx_pop   (ln_tx_pop),
+	.rx_push  (ln_rx_push),
+	.rx_byte  (ln_rx_byte),
 	.pin_lvl  (pin_sync),
 	.own_p    (lane_own_p),
 	.own_n    (lane_own_n),
@@ -354,6 +383,7 @@ reflex_timer u_timer (
 	.const_wdata(const_wdata),
 	.const_rdata(const_rdata),
 	.cval_lo    (cval_lo),
+	.cval10     (cval10),
 	.tmr_evt    (tmr_evt),
 	.tmr_clr    (tmr_clr),
 	.run_a      (run_a),
@@ -386,6 +416,9 @@ reflex_data u_data (
 	.lane_push    (lane_push),
 	.lane_byte    (lane_byte),
 	.tx_head      (tx_head),
+	.mem_load     (mem_load),
+	.mem_data     (mem_data),
+	.sr_next      (sr_next),
 	.rx_rdata     (rx_rdata),
 	.bit_pre      (bit_pre),
 	.bit_post     (bit_post),
@@ -409,6 +442,44 @@ reflex_data u_data (
 // fire_idx is only used inside reflex_rules; exported for debug/formal
 logic _unused;
 assign _unused = &{1'b0, fire_idx, a_rsvd};
+
+// The lane transmits from the TX FIFO, or from the frame buffer when
+// FBUF_TX[31] is set; it receives into the RX FIFO, or into the frame buffer
+// when FBUF_RX[31] is set.
+assign ln_tx_empty = fb_tx_cfg[31] ? b_empty : tx_empty;
+assign ln_tx_head  = fb_tx_cfg[31] ? b_head  : tx_head;
+assign b_pop       = fb_tx_cfg[31] & ln_tx_pop;
+assign lane_pop    = ~fb_tx_cfg[31] & ln_tx_pop;
+assign b_push      = fb_rx_cfg[31] & ln_rx_push;
+assign lane_push   = ~fb_rx_cfg[31] & ln_rx_push;
+assign lane_byte   = ln_rx_byte;
+
+reflex_frame u_frame (
+	.clk     (clk),
+	.rst_n   (rst_n),
+	.wr_addr (fb_wr_addr),
+	.wr_data (fb_wr_data),
+	.rd_data (fb_rd_data),
+	.wr_tx   (fb_wr_tx),
+	.wr_rx   (fb_wr_rx),
+	.wdata   (fb_wdata),
+	.hptr    (fb_hptr),
+	.hdata   (fb_hdata),
+	.tx_cfg  (fb_tx_cfg),
+	.rx_cfg  (fb_rx_cfg),
+	.rx_cnt  (fb_rx_cnt),
+	.exec    (exec),
+	.mem_op  (a_mem_op),
+	.cval    (cval10),
+	.sr_n    (sr_next),
+	.sr_load (mem_load),
+	.sr_data (mem_data),
+	.b_pop   (b_pop),
+	.b_empty (b_empty),
+	.b_head  (b_head),
+	.b_push  (b_push),
+	.b_byte  (ln_rx_byte)
+);
 
 `ifdef FORMAL
 logic [63:0] f_cache0;

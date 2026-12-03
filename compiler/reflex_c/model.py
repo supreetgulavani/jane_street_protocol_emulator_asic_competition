@@ -44,6 +44,7 @@ class Model:
         self.od = 0
         self.filt_en = 0       # FILTER register: glitch filter per input pin
         self.lane = Lane()     # serial lane (src/reflex_lane.sv)
+        self.frame = Frame()   # frame buffer (src/reflex_frame.sv)
         self.lane_cfg = self.lane_period = self.lane_sync = 0
         self.crc_poly = self.crc_init = self.crc_residue = 0
         self.init_oe = 0
@@ -163,7 +164,9 @@ class Model:
         regs = {I.CSR_LANE_CFG: self.lane_cfg, I.CSR_LANE_BIT: self.lane_period,
                 I.CSR_CRC_POLY: self.crc_poly, I.CSR_CRC_INIT: self.crc_init,
                 I.CSR_CRC_RESIDUE: self.crc_residue, I.CSR_LANE_SYNC: self.lane_sync,
-                I.CSR_CRC_VALUE: self.lane.rcrc}
+                I.CSR_CRC_VALUE: self.lane.rcrc, I.CSR_FBUF_ADDR: self.frame.hptr,
+                I.CSR_FBUF_DATA: self.frame.hdata, I.CSR_FBUF_TX: self.frame.tx_cfg,
+                I.CSR_FBUF_RX: self.frame.rx_cfg, I.CSR_FBUF_RXCNT: self.frame.rx_cnt}
         if addr in regs:
             return regs[addr]
         if addr == I.CSR_ID:
@@ -271,7 +274,14 @@ class Model:
         ln_pop, ln_push, ln_byte, ln_ev = s.lane.step(
             s.lane_cfg, s.lane_period, s.crc_poly, s.crc_init, s.crc_residue, s.lane_sync,
             s.phase == I.PH_EXEC, (s.act >> 52) & 7, init,
-            len(s.tx) == 0, s.tx[0] if s.tx else 0, lvl)
+            *((s.frame.b_empty(), s.frame.b_head()) if (s.frame.tx_cfg >> 31) & 1
+              else (len(s.tx) == 0, s.tx[0] if s.tx else 0)), lvl)
+        fb_tx, fb_rx = (s.frame.tx_cfg >> 31) & 1, (s.frame.rx_cfg >> 31) & 1
+        b_pop, b_push = (ln_pop if fb_tx else 0), (ln_push if fb_rx else 0)
+        if fb_tx:
+            ln_pop = 0
+        if fb_rx:
+            ln_push = 0
         lane_live = ln_ev[0] | (ln_ev[1] << 1) | (ln_ev[2] << 2) | (ln_ev[3] << 3)
         live = (rise | (fall << 13) | (evA << 26) | (evB << 27) | (s.go_q << 28)
                 | (lane_live << 29))
@@ -545,6 +555,15 @@ class Model:
                 else:
                     n_err |= I.ERR_RX_OVF
 
+        # frame buffer: rule ops, lane, host
+        fa = I.unpack(s.act)
+        s.frame.step(w(I.CSR_FBUF_ADDR), w(I.CSR_FBUF_DATA),
+                     csr_re and raddr == I.CSR_FBUF_DATA, w(I.CSR_FBUF_TX), w(I.CSR_FBUF_RX),
+                     wdata, s.phase == I.PH_EXEC, fa["mem_op"], s.const[fa["const_idx"]],
+                     n_sr, b_pop, b_push, ln_byte)
+        if s.frame.sr_load():
+            n_sr = s.frame.m_dout            # the byte a load_mem read last cycle
+
         # CSR writes (override engine)
         n_rule_addr, n_rule_lo, n_rule_hi = s.rule_addr, s.rule_lo, s.rule_hi
         n_const_addr = s.const_addr
@@ -628,6 +647,7 @@ class Model:
         s.h3, s.h2 = s.h2, s.prev
         s.prev, s.s2, s.s1 = s.s2, s.s1, pins_in
         s.lane.commit()
+        s.frame.commit()
         s.pend = n_pend
         s.out_val, s.out_oe = n_val, n_oe & 0xFF
         s.state, s.phase, s.fcnt = n_state, n_phase, n_fcnt & 7
@@ -964,3 +984,109 @@ class Lane:
                     o = (1 - lv) if (od >> c) & 1 else 1
                     oe = (oe & ~(1 << c)) | (o << c)
         return val, oe
+
+
+# ---------------------------------------------------------------- frame buffer
+class Frame:
+    """A line-for-line port of src/reflex_frame.sv."""
+    REGS = ("rptr", "tptr", "waddr", "hwaddr", "hptr", "tleft", "bvalid", "blast",
+            "tlast_q", "treq", "wpend", "hwpend", "hrreq", "bhead", "wbyte", "hwbyte",
+            "hdata", "rd_who", "tx_cfg", "rx_cfg", "rx_cnt", "m_dout")
+    W_NONE, W_RULE, W_TX, W_HOST = 0, 1, 2, 3
+
+    def __init__(self):
+        for r in self.REGS:
+            setattr(self, r, 0)
+        self.mem = [0] * I.FBUF_SIZE
+        self.nxt = None
+
+    # outputs from the current registers
+    def b_empty(self):
+        return 0 if self.bvalid else 1
+
+    def b_head(self):
+        return (self.blast << 8) | self.bhead
+
+    def sr_load(self):
+        return self.rd_who == self.W_RULE
+
+    def step(self, wr_addr, wr_data, rd_data, wr_tx, wr_rx, wdata, exec_, mem_op, cval,
+             sr_n, b_pop, b_push, b_byte):
+        F = self
+        n = {r: getattr(F, r) for r in self.REGS}
+        rule_acc = exec_ and mem_op in (I.M_LOAD, I.M_STORE)
+        g_rule = rule_acc
+        g_w = not g_rule and F.wpend
+        g_t = not g_rule and not g_w and F.treq
+        g_hw = not g_rule and not g_w and not g_t and F.hwpend
+        g_hr = not g_rule and not g_w and not g_t and not g_hw and F.hrreq
+        ren = wen = 0
+        addr = din = 0
+        if g_rule:
+            addr = F.rptr
+            if mem_op == I.M_LOAD:
+                ren = 1
+            else:
+                wen, din = 1, sr_n & 0xFF
+        elif g_w:
+            wen, addr, din = 1, F.waddr, F.wbyte
+        elif g_t:
+            ren, addr = 1, F.tptr
+        elif g_hw:
+            wen, addr, din = 1, F.hwaddr, F.hwbyte
+        elif g_hr:
+            ren, addr = 1, F.hptr
+
+        n["rd_who"] = self.W_NONE
+        if F.rd_who == self.W_TX:
+            n.update(bhead=F.m_dout, blast=F.tlast_q, bvalid=1)
+        if F.rd_who == self.W_HOST:
+            n["hdata"] = F.m_dout
+        if exec_ and mem_op == I.M_PTR:
+            n["rptr"] = cval & 0x3FF
+        if g_rule:
+            n["rptr"] = (F.rptr + 1) & 0x3FF
+            if mem_op == I.M_LOAD:
+                n["rd_who"] = self.W_RULE
+        if g_w:
+            n["wpend"] = 0
+        if b_push and (F.rx_cfg >> 31) & 1 and F.rx_cnt != 1024:
+            n.update(wpend=1, wbyte=b_byte & 0xFF,
+                     waddr=((F.rx_cfg & 0x3FF) + (F.rx_cnt & 0x3FF)) & 0x3FF,
+                     rx_cnt=F.rx_cnt + 1)
+        if g_t:
+            n.update(treq=0, rd_who=self.W_TX, tptr=(F.tptr + 1) & 0x3FF,
+                     tleft=(F.tleft - 1) & 0x7FF, tlast_q=1 if F.tleft == 1 else 0)
+        if b_pop and F.bvalid:
+            n["bvalid"] = 0
+            if F.tleft != 0:
+                n["treq"] = 1
+        if g_hw:
+            n.update(hwpend=0, hrreq=1)
+        if g_hr:
+            n.update(hrreq=0, rd_who=self.W_HOST)
+        if wr_addr:
+            n.update(hptr=wdata & 0x3FF, hrreq=1)
+        if wr_data:
+            n.update(hwpend=1, hwbyte=wdata & 0xFF, hwaddr=F.hptr, hptr=(F.hptr + 1) & 0x3FF)
+        if rd_data:
+            n.update(hptr=(F.hptr + 1) & 0x3FF, hrreq=1)
+        if wr_tx:
+            n.update(tx_cfg=wdata, tptr=wdata & 0x3FF, tleft=(wdata >> 10) & 0x7FF,
+                     bvalid=0, treq=1 if (wdata >> 10) & 0x7FF else 0)
+        if wr_rx:
+            n.update(rx_cfg=wdata, rx_cnt=0, wpend=0)
+        # the memory: a write leaves the output register alone
+        if wen:
+            n["_write"] = (addr, din)
+        elif ren:
+            n["m_dout"] = F.mem[addr]
+        self.nxt = n
+
+    def commit(self):
+        n = self.nxt
+        w = n.pop("_write", None)
+        if w is not None:
+            self.mem[w[0]] = w[1]
+        for k, v in n.items():
+            setattr(self, k, v)
