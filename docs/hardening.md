@@ -23,6 +23,15 @@ first thing to do next, and the place the plan expects trouble.
   via stacks, which overlap the VGND stripe. VPWR shorted to VGND: LVS failed
   with a 1024x8 frame buffer there, and the IR-drop check failed with a
   256x64. The macro type was never the cause.
+- `ROUTING_OBSTRUCTIONS` blocks signal routing on Metal3 and Metal4 over both
+  macros, up to 2 um short of their Metal2 pin edge. Signal routing only has
+  Metal2 to Metal4, and the macro's LEF covers just 46% of it in Metal4, so the
+  detailed router parked wires in those gaps beside the power stripes. It was
+  down to 4 violations after 3 iterations, then spent 60 more (1 h 47 min) on
+  6 shorts over the rule memory and failed. The IR-drop check then listed 33
+  "shorted to instance" lines per macro: stripes crossing the macro's Metal4
+  obstruction, which exist in every harden and are printed only when the check
+  fails for another reason.
 - `src/sram_bb.v` declares the macro as a black box for synthesis and lint.
 - `src/config.json` places the macro and powers it, following
   [TinyTapeout/ttihp-cmos5l-sram-example](https://github.com/TinyTapeout/ttihp-cmos5l-sram-example):

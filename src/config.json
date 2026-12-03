@@ -68,6 +68,18 @@
     }
   },
 
+  "//": "No signal routing over the SRAMs: their LEF leaves gaps on Metal4 (46% covered), and the",
+  "//": "detailed router parked wires there beside the macro power stripes; the shorts it could not fix",
+  "//": "took 60 iterations (1 h 47 min) and failed the harden of 3 Dec. Metal3 and Metal4 are blocked",
+  "//": "over each macro up to 2 um short of its pin edge (Metal2 pins at the top after FS, y 122.30).",
+  "//": "LibreLane adds these for routing only and removes them afterwards.",
+  "ROUTING_OBSTRUCTIONS": [
+    "Metal3 3.36 3.78 787.84 120.56",
+    "Metal4 3.36 3.78 787.84 120.56",
+    "Metal3 857.60 3.78 1642.08 120.56",
+    "Metal4 857.60 3.78 1642.08 120.56"
+  ],
+
   "//": "The SRAM has two supply rails (VDD!, VDDARRAY!) and one ground rail (VSS!).",
   "PDN_MACRO_CONNECTIONS": [
     "u_core.u_mem.u_sram VPWR VGND VDD! VSS!",
