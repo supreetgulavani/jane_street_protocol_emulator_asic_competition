@@ -13,7 +13,9 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "//": "50, not the default 60: with two SRAMs the global router ended with 68 overflowed Metal3",
+  "//": "gcells and detailed routing stuck on two long nets. The tile is only 35% used, so spread out.",
+  "PL_TARGET_DENSITY_PCT": 50,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
@@ -73,7 +75,13 @@
   "//": "took 60 iterations (1 h 47 min) and failed the harden of 3 Dec. Metal3 and Metal4 are blocked",
   "//": "over each macro up to 2 um short of its pin edge (Metal2 pins at the top after FS, y 122.30).",
   "//": "LibreLane adds these for routing only and removes them afterwards.",
+  "//": "The strip under the macros (y 0 to 3.78) is blocked too: with the macros blocked, the router",
+  "//": "detoured two stuck nets down the tile's left edge and along that strip, crossing the macros",
+  "//": "again (10 shorts, the next 3 Dec harden). No cells or pins are there.",
   "ROUTING_OBSTRUCTIONS": [
+    "Metal2 0 0 1724.16 3.78",
+    "Metal3 0 0 1724.16 3.78",
+    "Metal4 0 0 1724.16 3.78",
     "Metal3 3.36 3.78 787.84 120.56",
     "Metal4 3.36 3.78 787.84 120.56",
     "Metal3 857.60 3.78 1642.08 120.56",

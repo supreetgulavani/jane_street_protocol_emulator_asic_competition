@@ -32,6 +32,13 @@ first thing to do next, and the place the plan expects trouble.
   "shorted to instance" lines per macro: stripes crossing the macro's Metal4
   obstruction, which exist in every harden and are printed only when the check
   fails for another reason.
+- With only the macros blocked, the next harden still had 10 shorts on the
+  same two nets (`_07801_`, `_08669_`): their global routes run well above the
+  macros, but the detailed router, unable to clear a violation there, detoured
+  them down the tile's left edge and along the 3.78 um strip under the macros.
+  That strip is blocked on Metal2 to Metal4 as well, and `PL_TARGET_DENSITY_PCT`
+  is 50 instead of 60 (global routing had ended with 68 overflowed Metal3
+  gcells; the tile is 35% used).
 - `src/sram_bb.v` declares the macro as a black box for synthesis and lint.
 - `src/config.json` places the macro and powers it, following
   [TinyTapeout/ttihp-cmos5l-sram-example](https://github.com/TinyTapeout/ttihp-cmos5l-sram-example):
