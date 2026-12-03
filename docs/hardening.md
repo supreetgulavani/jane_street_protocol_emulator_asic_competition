@@ -1,23 +1,22 @@
 # Hardening REFLEX
 
-**Status: hardened with both SRAMs (3 Dec 2026, commit 6cf890c, 1 h 13 min
-on Actions).** LVS passes; IR drop reports all shapes on VPWR and VGND
-connected (worst drop 0.14 / 0.17 mV); precheck passes every check (full
-KLayout DRC included); the gate-level suite passes 57 of 57, frame buffer and
-lane included. Timing at 20 ns: worst setup slack 4.97 ns (slow corner, a
-host-parser path from `u_host.st_rx`), worst hold slack 0.07 ns (fast), no
-violations. 20 570 standard cells, 38.6% of the tile used (27.4% by cells).
+**Status: hardened with both SRAMs at 60 MHz (3 Dec 2026, commit f4ac31e,
+1 h 13 min on Actions).** LVS and antenna pass; IR drop reports all shapes on
+VPWR and VGND connected (worst drop 0.17 / 0.20 mV); precheck passes every
+check (full KLayout DRC included); the gate-level suite passes 57 of 57, frame
+buffer and lane included. Timing at 16.667 ns: worst setup slack 1.60 ns (slow
+corner, a host-parser path from `u_host.st_rx`), worst hold slack 0.10 ns
+(fast), no violations. 20 525 standard cells, 38.6% of the tile used (27.4% by
+cells). The 20 ns harden before it (commit 6cf890c) had 4.97 ns of setup slack.
 
 Left over, none of which fails the flow or the precheck:
 
-- **Max slew, 89 pins at the slow corner**, 71 of them on SRAM inputs: 48 on
-  the frame buffer's `A_BM`, 20 on its `A_DIN`, 3 on the rule memory's
+- **Max slew, 90 pins at the slow corner**, 68 of them on SRAM inputs: 48 on
+  the frame buffer's `A_BM`, 16 on its `A_DIN`, 4 on the rule memory's
   `A_DIN`. Each frame-buffer mask byte and data bit drives 8 macro pins spread
-  across the macro's 784 um, up to 1.37 ns against the macro's 0.595 ns
-  limit, so its timing there is extrapolated. Setup still has about 5 ns.
-- Max cap: 2 fanout buffers, 0.38 and 0.31 pF against 0.30.
-- Antenna: 1 net (`_11544_`, Metal3).
-- At 60 MHz the 4.97 ns setup slack becomes about 1.6 ns.
+  across the macro's 784 um, up to about 1.4 ns against the macro's 0.595 ns
+  limit, so its timing there is extrapolated.
+- Max cap: 5 drivers, up to 0.36 pF against 0.30.
 
 ## What is ready
 
