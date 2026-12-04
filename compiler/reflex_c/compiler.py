@@ -57,6 +57,18 @@ class Rule:
     trigger_pin: object = None                  # Pin, for pin triggers
     worst_cycles: int = None
     worst_path: str = ""
+    call_name: str = None                       # 'call SUB': the subroutine
+    cont: str = None                            # ... and where it returns to
+    cont2: str = None                           # ... its second exit ('return2')
+    is_ret: bool = False                        # '-> return' (| cond -> return2)
+
+    def targets(self):
+        """States this rule goes to directly (a return goes back to a caller)."""
+        if self.is_ret:
+            return []
+        if self.call_name is not None:
+            return [self.call_name]
+        return [n for n in (self.next_name, self.alt_name) if n is not None]
 
 
 @dataclass
@@ -515,7 +527,7 @@ class _Compiler:
         f = dict(src=0, evt=0, qual_en=0, qual_src=0, qual_lvl=0, tmr_cond=0,
                  p1_ch=0, p1_op=0, p2_ch=0, p2_op=0, data_op=0, smp_src=0,
                  cnt_op=0, tmr_op=0, const_idx=0, alt_cond=0, lane_op=0, mem_op=0,
-                 f_event=0, f_error=0, f_halt=0, f_alt_only=0)
+                 link=0, f_event=0, f_error=0, f_halt=0, f_alt_only=0)
         r.f = f
 
         # head: trigger [if c [and c]] [gap t] [deadline t]
@@ -555,6 +567,7 @@ class _Compiler:
         for a in [x.strip() for x in acts.split(";") if x.strip()]:
             self.parse_action(a, r, pins_used, smp, consts, tmr)
         f["tmr_op"] = self.timer_op(tmr)
+        self.resolve_link(r, state)
         if len(pins_used) > 2:
             self.err("a rule can change at most 2 pins")
         chans = [p[0] for p in pins_used]
@@ -580,6 +593,32 @@ class _Compiler:
             self.warn("'drive ... data' uses the byte from before this rule's load; "
                       "use 'drive ... next' for the newly loaded byte")
         return r
+
+    def resolve_link(self, r, state):
+        """'call SUB -> CONT [else CONT2]' and '-> return [| cond -> return2]':
+        both set the link bit. A call stores next = SUB and the engine saves
+        this state + 1 as the return state, so CONT must be numbered right
+        after the calling state (allocate_states sees to it); a return stores
+        next = 63 and goes back there, or to CONT2 = CONT | 1 on its branch."""
+        rets = {"return", "return2"}
+        names = {r.next_name, r.alt_name} - {None}
+        if r.cont2 is not None and r.call_name is None:
+            self.err("'-> A else B' is only for a call: 'call SUB -> A else B'")
+        if r.call_name is not None:
+            if r.alt_name is not None:
+                self.err("a call cannot also branch; branch in the subroutine, "
+                         "or after it returns")
+            if r.next_name in rets or r.next_name == state.name:
+                self.err("a call needs '-> STATE' for where it returns to, "
+                         "another state than this one")
+            r.cont, r.next_name = r.next_name, r.call_name
+            r.f["link"] = 1
+            return
+        if names & rets:
+            if r.next_name != "return" or r.alt_name not in (None, "return2"):
+                self.err("a return is '-> return', or '-> return | <cond> -> return2'")
+            r.is_ret = True
+            r.f["link"] = 1
 
     def timer_op(self, tmr):
         """Fold the timer actions of one rule into the single tmr_op field."""
@@ -674,6 +713,8 @@ class _Compiler:
         f = r.f
         parts = trans.split("|", 1)
         r.next_name = parts[0].strip()
+        if m := re.fullmatch(r"(\w+)\s+else\s+(\w+)", r.next_name):
+            r.next_name, r.cont2 = m.group(1), m.group(2)
         if not re.fullmatch(r"\w+", r.next_name):
             self.err(f"bad next state '{r.next_name}'")
         if len(parts) == 1:
@@ -744,6 +785,11 @@ class _Compiler:
             return v
 
         if a == "nop":
+            return
+        if m := re.fullmatch(r"call\s+(\w+)", a):
+            if r.call_name is not None:
+                self.err("a rule can make only one call")
+            r.call_name = m.group(1)
             return
         if m := re.fullmatch(r"drive\s+(\w+)\s+(0|1|data|next|sample)", a):
             p = out_pin(m.group(1))
@@ -853,64 +899,146 @@ class _Compiler:
             return
         self.err(f"cannot understand action '{a}'")
 
+    def subroutine_body(self, sub):
+        """The states a subroutine runs through before it returns: everything
+        reachable from its entry by plain transitions."""
+        by = {st.name: st for st in self.states}
+        body, todo = {sub}, [sub]
+        while todo:
+            for r in by[todo.pop()].rules:
+                for nm in r.targets():
+                    if nm not in body:
+                        body.add(nm)
+                        todo.append(nm)
+        return body
+
+    def check_calls(self, names):
+        by = {st.name: st for st in self.states}
+        for st in self.states:
+            for r in st.rules:
+                if r.call_name is None:
+                    continue
+                body = self.subroutine_body(r.call_name)
+                rules = [(b, x) for b in body for x in by[b].rules]
+                if not any(x.is_ret for _, x in rules):
+                    self.err(f"subroutine {r.call_name} never returns ('-> return')", r.line)
+                for b, x in rules:
+                    if x.call_name is not None:
+                        self.err(f"subroutine {r.call_name} makes a call itself (state {b}, "
+                                 f"line {x.line}); there is one return state, so calls "
+                                 "cannot nest", r.line)
+                if any(x.alt_name == "return2" for _, x in rules) and r.cont2 is None:
+                    self.err(f"subroutine {r.call_name} can return to a second exit "
+                             f"('return2'); give it here: 'call {r.call_name} -> "
+                             f"{r.cont} else <STATE>'", r.line)
+
     # state numbers
     def allocate_states(self):
         """Give every state its number. A rule with a branch stores only
         'next'; the branch target is always next | 1. So every branch pair
         (next, alt) must sit at (2k, 2k + 1), and a branch whose two targets
-        are the same state needs that state at an odd number. States are
+        are the same state needs that state at an odd number. A call returns
+        to the calling state + 1, so its continuation sits right after the
+        caller (and a second exit right after that, as a pair). States are
         otherwise numbered in declaration order, and the first state (where a
-        program starts) is always 0."""
-        role, partner, why = {}, {}, {}
-        def need(name, r, pr, line, text):
-            if name in role and (role[name], partner[name]) != (r, pr):
+        program starts) is always 0.
+
+        The constraints form groups of states at fixed distances from each
+        other (and some at a fixed parity); each group is placed as a block
+        at the lowest free position, in declaration order."""
+        parity, why, edges = {}, {}, {}
+
+        def need_parity(name, par, line, text):
+            if name in parity and parity[name] != par:
                 self.err(f"state {name} cannot be numbered: {text}, but {why[name]}. "
                          "A branch's two targets are stored as a pair (next, next | 1), "
                          "so a state can be in only one such pair, always in the same "
                          "place. Add a state in between, or swap the branch condition "
                          "(cnt==0 / cnt!=0) to swap the pair", line)
-            role[name], partner[name] = r, pr
+            parity[name] = par
             why.setdefault(name, f"{text} (line {line})")
+
+        def need_after(a, b, line, text):        # num[b] = num[a] + 1
+            edges.setdefault(a, []).append((b, 1, line, text))
+            edges.setdefault(b, []).append((a, -1, line, text))
+
         for st in self.states:
             for rl in st.rules:
-                if rl.alt_name is None:
+                if rl.call_name is not None:
+                    need_after(st.name, rl.cont, rl.line,
+                               f"{rl.cont} is where the call in {st.name} returns to")
+                    if rl.cont2 is not None:
+                        need_parity(rl.cont, 0, rl.line, f"{rl.cont} is the first exit of a call")
+                        need_after(rl.cont, rl.cont2, rl.line,
+                                   f"{rl.cont2} is the second exit of the call in {st.name}")
+                    continue
+                if rl.alt_name is None or rl.is_ret:
                     continue
                 a, b = rl.next_name, rl.alt_name
                 if a == b:
-                    need(a, "odd", None, rl.line, f"'-> {a} | ... -> {b}' needs it odd")
+                    need_parity(a, 1, rl.line, f"'-> {a} | ... -> {b}' needs it odd")
                 else:
-                    need(a, "even", b, rl.line, f"it is the first target of '-> {a} | ... -> {b}'")
-                    need(b, "odd", a, rl.line, f"it is the branch target of '-> {a} | ... -> {b}'")
-        first = self.states[0].name
-        if role.get(first) == "odd":
-            self.err(f"state {first} is where the program starts (state 0), so it cannot be "
-                     f"a branch target: {why[first]}. Swap the branch condition, or add a "
-                     "state in between", self.states[0].line)
-        num, used = {}, set()
-        def free(cond):
-            return next(k for k in range(2 * I.N_STATES) if k not in used and cond(k))
+                    need_parity(a, 0, rl.line, f"it is the first target of '-> {a} | ... -> {b}'")
+                    need_parity(b, 1, rl.line, f"it is the branch target of '-> {a} | ... -> {b}'")
+                    need_after(a, b, rl.line, f"'-> {a} | ... -> {b}' pairs them")
+
+        # groups with fixed offsets
+        group = {}
         for st in self.states:
-            n = st.name
-            if n in num:
+            if st.name in group:
                 continue
-            if role.get(n) in ("even", "odd") and partner.get(n) is not None:
-                e = n if role[n] == "even" else partner[n]
-                o = partner[e]
-                k = free(lambda k: k % 2 == 0 and k + 1 not in used)
-                num[e], num[o] = k, k + 1
-                used |= {k, k + 1}
-            elif role.get(n) == "odd":
-                k = free(lambda k: k % 2 == 1)
-                num[n] = k
-                used.add(k)
-            else:
-                k = free(lambda k: True)
-                num[n] = k
-                used.add(k)
+            off, todo = {st.name: 0}, [st.name]
+            while todo:
+                x = todo.pop()
+                for (y, d, line, text) in edges.get(x, []):
+                    if y in off:
+                        if off[y] != off[x] + d:
+                            self.err(f"state {y} cannot be numbered: {text}, but it is "
+                                     "already tied to another place by a branch pair "
+                                     "or a call. Add a state in between", line)
+                        continue
+                    off[y] = off[x] + d
+                    todo.append(y)
+            at = {}
+            for x, o in off.items():
+                if o in at:
+                    self.err(f"state {x} cannot be numbered: it would need the same "
+                             f"number as state {at[o]}, because of the calls and branch "
+                             "pairs that tie them (two calls cannot return to one "
+                             "state, for one). Add a state in between", st.line)
+                at[o] = x
+            for x in off:
+                group[x] = off
+        first = self.states[0].name
+        g0 = group[first]
+        at0 = {x: o - g0[first] for x, o in g0.items()}     # numbers with first at 0
+        if (min(at0.values()) < 0
+                or any(x in parity and at0[x] % 2 != parity[x] for x in at0)):
+            self.err(f"state {first} is where the program starts (state 0), so it cannot be "
+                     "a branch target or a call's continuation"
+                     + (f": {why[first]}" if first in why else "")
+                     + ". Swap the branch condition, or add a state in between",
+                     self.states[0].line)
+
+        num, used = {}, set()
+        for st in self.states:
+            if st.name in num:
+                continue
+            off = group[st.name]
+            lo = -min(off.values())
+            for k in range(lo, 2 * I.N_STATES + lo):
+                if all(k + o not in used and
+                       (x not in parity or (k + o) % 2 == parity[x])
+                       for x, o in off.items()):
+                    break
+            for x, o in off.items():
+                num[x] = k + o
+                used.add(k + o)
         top = max(num.values())
         if top >= I.N_STATES:
-            self.err(f"the branch pairs need state numbers up to {top}; the engine has "
-                     f"{I.N_STATES} states. Fewer branches or fewer states", self.states[0].line)
+            self.err(f"the branch pairs and calls need state numbers up to {top}; the engine "
+                     f"has {I.N_STATES} states. Fewer branches or fewer states",
+                     self.states[0].line)
         return num
 
     # check
@@ -927,10 +1055,13 @@ class _Compiler:
                          st.rules[I.RULES_PER_STATE].line)
             if not st.rules:
                 self.warn(f"state {st.name} has no rules; the engine stops there", st.line)
+            if st.name in ("return", "return2", "call"):
+                self.err(f"'{st.name}' is a keyword, not a state name", st.line)
             for r in st.rules:
-                for nm in (r.next_name, r.alt_name):
+                for nm in r.targets() + [r.cont, r.cont2]:
                     if nm is not None and nm not in names:
                         self.err(f"unknown state '{nm}'", r.line)
+        self.check_calls(names)
 
         self.state_num = self.allocate_states()
         for st in self.states:
@@ -950,7 +1081,7 @@ class _Compiler:
         seen, todo = {0}, [0]
         while todo:
             for r in self.states[todo.pop()].rules:
-                for nm in (r.next_name, r.alt_name):
+                for nm in r.targets() + [r.cont, r.cont2]:
                     if nm is not None and names[nm] not in seen:
                         seen.add(names[nm])
                         todo.append(names[nm])
@@ -993,7 +1124,8 @@ class _Compiler:
             for r in st.rules:
                 if r.timer_load is None:
                     continue
-                moves = r.next_name != st.name or r.alt_name not in (None, st.name)
+                moves = (r.is_ret or r.next_name != st.name
+                         or r.alt_name not in (None, st.name))
                 need = I.MIN_TIMER_MOVE if moves else I.MIN_TIMER_STAY
                 if r.const_val < need:
                     why = ("it changes state, and the rule fetch takes "
@@ -1009,9 +1141,16 @@ class _Compiler:
         preds = {st.name: [] for st in self.states}
         for st in self.states:
             for k, r in enumerate(st.rules):
-                for nm in {r.next_name, r.alt_name} - {None}:
+                for nm in set(r.targets()):
                     busy = I.BUSY_STAY if nm == st.name else I.BUSY_MOVE
                     preds[nm].append((st.name, k, r.line, busy))
+        # a return enters the continuation of every call (a state change)
+        conts = {c for st in self.states for r in st.rules for c in (r.cont, r.cont2) if c}
+        for st in self.states:
+            for k, r in enumerate(st.rules):
+                if r.is_ret:
+                    for c in conts:
+                        preds[c].append((st.name, k, r.line, I.BUSY_MOVE))
         for st in self.states:
             for r in st.rules:
                 if not r.trigger_is_pin_event:
@@ -1091,9 +1230,14 @@ class _Compiler:
             for k in range(I.RULES_PER_STATE):
                 if st is not None and k < len(st.rules):
                     r = st.rules[k]
-                    nxt = names[r.next_name]
-                    if r.alt_name is not None:
-                        assert names[r.alt_name] == nxt | 1, "state allocation"
+                    if r.is_ret:
+                        nxt = I.RET_STATE
+                    else:
+                        nxt = names[r.next_name]
+                        if r.alt_name is not None:
+                            assert names[r.alt_name] == nxt | 1, "state allocation"
+                    if r.cont is not None:
+                        assert names[r.cont] == num + 1, "call continuation"
                     img.words.append(I.pack(next=nxt, **r.f))
                 else:
                     img.words.append(0)        # an unused number: never entered

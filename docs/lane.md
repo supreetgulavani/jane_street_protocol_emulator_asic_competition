@@ -86,7 +86,7 @@ The 6 rule bits freed by the re-encoding (57:52) become:
 |---|---|---|
 | 54:52 | `lane_op` | **built:** 0 none, 1 TX (`lane tx`), 2 TX with CRC appended (`lane tx_crc`), 3 abort (`lane abort`), 4 RX (`lane rx`), 5 RX stop (`lane rx_stop`), 6 CRC reset (`crc reset`), 7 free (pass-through, item 12) |
 | 56:55 | `mem_op` | **built:** 0 none, 1 `ptr = <const>`, 2 `load_mem` (sr ← mem[ptr++], visible from the next cycle; no other data op in that rule), 3 `store_mem` (mem[ptr++] ← sr after this rule's data op) |
-| 57 | `rsvd` | planned: link register call (item 10) |
+| 57 | `link` | **built:** subroutine call / return (item 10, `docs/compiler.md`) |
 
 **Slots chosen by the rule.** `lane tx from S`, `lane tx_crc from S` and
 `lane rx into S` are the lane op and `ptr = S` in one rule (no new encoding).

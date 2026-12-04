@@ -52,6 +52,8 @@ class Model:
         self.msb_first = 0
         self.match = 0
         self.mask = 0
+        self.start = 0         # START: the state init starts from
+        self.link = 0          # the return state of a call
         self.err = 0
         self.evt = 0
         self.const = [0] * I.N_CONST
@@ -161,6 +163,8 @@ class Model:
             return self.match | (self.mask << 8)
         if addr == I.CSR_FILTER:
             return self.filt_en
+        if addr == I.CSR_START:
+            return self.start | (self.link << 8)
         regs = {I.CSR_LANE_CFG: self.lane_cfg, I.CSR_LANE_BIT: self.lane_period,
                 I.CSR_CRC_POLY: self.crc_poly, I.CSR_CRC_INIT: self.crc_init,
                 I.CSR_CRC_RESIDUE: self.crc_residue, I.CSR_LANE_SYNC: self.lane_sync,
@@ -312,6 +316,7 @@ class Model:
 
         # defaults for next values
         n_state, n_phase, n_fcnt = s.state, s.phase, s.fcnt
+        n_link = s.link
         n_cache = s.cache
         n_act, n_snap = s.act, s.snap
         n_stepping = 1 if step_p else s.stepping
@@ -404,7 +409,11 @@ class Model:
                 alt = ((n_sr ^ s.match) & s.mask) == 0
             else:
                 alt = False
-            nxt = (f["next"] | 1) if alt else f["next"]
+            # call: link <- state + 1, go to next; return (next = 63): go to the link
+            base = s.link if (f["link"] and f["next"] == I.RET_STATE) else f["next"]
+            if f["link"] and f["next"] != I.RET_STATE:
+                n_link = (s.state + 1) & 63
+            nxt = (base | 1) if alt else base
 
             if alt or not f["f_alt_only"]:
                 if f["f_event"]:
@@ -617,11 +626,14 @@ class Model:
                 s.crc_residue = wdata
             elif waddr == I.CSR_LANE_SYNC:
                 s.lane_sync = wdata & 0xFFFF
+            elif waddr == I.CSR_START:
+                s.start = wdata & 0x3F
         if srst:
             n_tx, n_rx = [], []
             n_err, n_evt = 0, 0
         if init:
-            n_state, n_phase, n_fcnt = 0, I.PH_FETCH, 0
+            n_state, n_phase, n_fcnt = s.start, I.PH_FETCH, 0
+            n_link = 0
             n_val, n_oe = s.init_val, s.init_oe
             n_pend = 0
             n_runA = n_runB = 0
@@ -656,6 +668,7 @@ class Model:
         s.pend = n_pend
         s.out_val, s.out_oe = n_val, n_oe & 0xFF
         s.state, s.phase, s.fcnt = n_state, n_phase, n_fcnt & 7
+        s.link = n_link
         s.cache, s.act, s.snap = n_cache, n_act, n_snap
         s.tA, s.runA, s.tB, s.runB = n_tA, n_runA, n_tB, n_runB
         s.lateA, s.lateB = n_lateA, n_lateB

@@ -49,6 +49,14 @@ Left over, none of which fails the flow or the precheck:
   That strip is blocked on Metal2 to Metal4 as well, and `PL_TARGET_DENSITY_PCT`
   is 50 instead of 60 (global routing had ended with 68 overflowed Metal3
   gcells; the tile is 35% used). Routing then came out clean in 25 minutes.
+- **Routing is close to its limit on Metal3.** On 4 Dec a harden with the
+  frame-buffer slots (+116 cells) and `RUN_POST_GRT_DESIGN_REPAIR` was still at
+  20 Metal3 shorts after 62 detailed-routing iterations. The post-route repair
+  added no buffers (9 slew violations found, area +0.0%), but it re-ran global
+  routing and placement, and three clock nets lost their non-default rules to
+  congestion (one in the green run). It is off again, and
+  `PL_TARGET_DENSITY_PCT` is 45: the cells take 27% of the tile. The SRAM-input
+  slew warnings stay until there is a fix that does not reshuffle routing.
 - **The SRAM LEF is a local copy** (`src/sram/`, written by
   `src/sram/make_lef.py`). Tiny Tapeout moved the `ttihp27a` action to
   LibreLane 3.1.0.dev8 on 3 Dec 2026, three minutes before the first of these

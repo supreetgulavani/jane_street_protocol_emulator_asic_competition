@@ -29,6 +29,7 @@ module reflex_core(
 
 // host <-> engine
 logic        run, init, step, go_evt, srst;
+logic [5:0]  start_state, link;
 logic [7:0]  cfg_init_oe, cfg_match, cfg_mask;
 logic [12:0] cfg_init_val, cfg_filter;
 logic        cfg_msb_first;
@@ -116,7 +117,7 @@ logic [1:0] a_cnt_op, a_alt_cond;
 logic [5:0] a_next;
 logic [2:0] a_lane_op;       // act[54:52]: serial lane operation
 logic [1:0] a_mem_op;        // act[56:55]: frame buffer: 1 ptr, 2 load_mem, 3 store_mem
-logic       a_rsvd;          // act[57], reserved (link register)
+logic       a_link;          // act[57]: call next, or return when next = 63
 logic       a_f_event, a_f_error, a_f_halt, a_f_alt_only;
 
 assign a_p1_ch      = act[18:15];
@@ -131,15 +132,27 @@ assign a_const_idx  = act[45:42];
 assign a_next       = act[51:46];
 assign a_lane_op    = act[54:52];
 assign a_mem_op     = act[56:55];
-assign a_rsvd       = act[57];
+assign a_link       = act[57];
 assign a_alt_cond   = act[59:58];
 assign a_f_event    = act[60];
 assign a_f_error    = act[61];
 assign a_f_halt     = act[62];
 assign a_f_alt_only = act[63];
 
-// a branch's target is always next | 1: the compiler numbers states in pairs
-assign nxt_state = alt ? {a_next[5:1], 1'b1} : a_next;
+// A branch's target is always next | 1: the compiler numbers states in pairs.
+// Subroutines (one level): a rule with the link bit calls 'next' and saves
+// this state + 1 as the return state; with next = 63 it returns there instead
+// (and to link | 1 when its branch condition holds).
+logic       is_ret;
+logic [5:0] nbase;
+assign is_ret    = a_link & (a_next == 6'd63);
+assign nbase     = is_ret ? link : a_next;
+assign nxt_state = alt ? {nbase[5:1], 1'b1} : nbase;
+
+always_ff @(posedge clk) begin
+	if (!rst_n || init)              link <= 6'd0;
+	else if (exec && a_link && !is_ret) link <= state + 6'd1;
+end
 
 logic flags_en, evt_set, err_rule, halt_req;
 assign flags_en = exec & (alt | ~a_f_alt_only);
@@ -172,12 +185,12 @@ assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
 		rx_pop, cfg_filter, lane_cfg, lane_period, crc_poly, crc_init, crc_residue,
 		lane_sync, fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx,
-		fb_wdata} = f_host[369:0];
+		fb_wdata, start_state} = f_host[375:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
                           sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, crc_value, fb_hptr, fb_hdata,
-                          fb_tx_cfg[30:23], fb_rx_cfg[30:11], fb_rx_cnt, f_host[383:370]};
+                          fb_tx_cfg[30:23], fb_rx_cfg[30:11], fb_rx_cnt, link, f_host[383:376]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -188,6 +201,7 @@ reflex_host u_host (
 	.tdo          (tdo),
 	.run          (run),
 	.init         (init),
+	.start_state  (start_state),
 	.step         (step),
 	.go_evt       (go_evt),
 	.srst         (srst),
@@ -232,6 +246,7 @@ reflex_host u_host (
 	.rx_pop       (rx_pop),
 	.rx_rdata     (rx_rdata),
 	.state        (state),
+	.link         (link),
 	.phase        (phase),
 	.tx_empty     (tx_empty),
 	.tx_full      (tx_full),
@@ -253,6 +268,7 @@ reflex_seq u_seq (
 	.rst_n     (rst_n),
 	.run       (run),
 	.init      (init),
+	.start     (start_state),
 	.step      (step),
 	.fire      (fire),
 	.nxt_state (nxt_state),
@@ -443,7 +459,7 @@ reflex_data u_data (
 
 // fire_idx is only used inside reflex_rules; exported for debug/formal
 logic _unused;
-assign _unused = &{1'b0, fire_idx, a_rsvd};
+assign _unused = &{1'b0, fire_idx};
 
 // The lane transmits from the TX FIFO, or from the frame buffer when
 // FBUF_TX[31] is set or a rule chose a slot ('lane tx from'); it receives into

@@ -23,7 +23,7 @@ that never fires, so unprogrammed slots are harmless.
 | 51:46 | `next` | next state; when the branch condition holds, `next \| 1` instead |
 | 54:52 | `lane_op` | serial lane operation (`docs/lane.md`) |
 | 56:55 | `mem_op` | frame buffer: 1 ptr ← constant, 2 load_mem, 3 store_mem (`docs/lane.md`); 1 with a lane TX or RX op: the lane uses the slot the constant names |
-| 57 | `rsvd` | reserved, zero (link register, planned) |
+| 57 | `link` | 1: **call** `next` (the link register saves this state + 1), or with `next` = 63 **return** to the link state (to link \| 1 when the branch condition holds). One level, no stack |
 | 59:58 | `alt_cond` | 0 never, 1 counter is zero after this rule, 2 sampled bit is 1, 3 match after this rule |
 | 60 | `f_event` | set EVT |
 | 61 | `f_error` | set the rule error flag (ERROR pin) |

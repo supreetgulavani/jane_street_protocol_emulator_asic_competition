@@ -21,6 +21,7 @@ module reflex_host (
     // engine control
     output logic        run,
     output logic        init,
+    output logic [5:0]  start_state,  // START: the state init starts from
     output logic        step,
     output logic        go_evt,
     output logic        srst,
@@ -79,6 +80,7 @@ module reflex_host (
 
     // status
     input  logic [5:0]  state,
+    input  logic [5:0]  link,         // the return state of a call (read in START)
     input  logic [1:0]  phase,
     input  logic        tx_empty,
     input  logic        tx_full,
@@ -105,7 +107,8 @@ localparam logic [6:0] CSR_CTRL = 7'd0, CSR_STATUS = 7'd1, CSR_RULE_ADDR = 7'd2,
 						CSR_LANE_CFG = 7'd17, CSR_LANE_BIT = 7'd18, CSR_CRC_POLY = 7'd19,
 						CSR_CRC_INIT = 7'd20, CSR_CRC_RESIDUE = 7'd21, CSR_LANE_SYNC = 7'd22,
 						CSR_CRC_VALUE = 7'd23, CSR_FBUF_ADDR = 7'd24, CSR_FBUF_DATA = 7'd25,
-						CSR_FBUF_TX = 7'd26, CSR_FBUF_RX = 7'd27, CSR_FBUF_RXCNT = 7'd28;
+						CSR_FBUF_TX = 7'd26, CSR_FBUF_RX = 7'd27, CSR_FBUF_RXCNT = 7'd28,
+						CSR_START = 7'd29;
 localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
 
 //serial front
@@ -291,6 +294,7 @@ if (!rst_n) begin
 	crc_init      <= 32'd0;
 	crc_residue   <= 32'd0;
 	lane_sync     <= 16'd0;
+	start_state   <= 6'd0;
 	err           <= 5'd0;
 	evt           <= 1'b0;
 end else begin
@@ -344,6 +348,7 @@ end else begin
 		CSR_CRC_INIT:    crc_init    <= wdata;
 		CSR_CRC_RESIDUE: crc_residue <= wdata;
 		CSR_LANE_SYNC:   lane_sync   <= wdata[15:0];
+		CSR_START:       start_state <= wdata[5:0];
 		default: ;
 	endcase
 	end
@@ -385,6 +390,7 @@ case (raddr)
 	CSR_FBUF_TX:    rdata = fb_tx_cfg;
 	CSR_FBUF_RX:    rdata = fb_rx_cfg;
 	CSR_FBUF_RXCNT: rdata = {20'd0, fb_rx_cnt};
+	CSR_START:      rdata = {18'd0, link, 2'd0, start_state};
 	default:        rdata = 32'd0;
 endcase
 end

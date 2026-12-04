@@ -31,6 +31,13 @@ def random_program(rnd):
             w = rnd.getrandbits(64)
             f = I.unpack(w)
             f["next"] = rnd.randrange(N_STATES)
+            # the link bit is random: a call; make a share of them returns (next = 63).
+            # A call saves state + 1, so none from the last state: state N_STATES
+            # is unwritten rule memory (X in the RTL, 0 in the model).
+            if f["link"] and rnd.random() < 0.4:
+                f["next"] = I.RET_STATE
+            elif f["link"] and st == N_STATES - 1:
+                f["link"] = 0
             f["f_halt"] = 1 if rnd.random() < 0.01 else 0
             # bias triggers towards things that happen
             roll = rnd.random()

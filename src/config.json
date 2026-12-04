@@ -13,9 +13,11 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "//": "50, not the default 60: with two SRAMs the global router ended with 68 overflowed Metal3",
-  "//": "gcells and detailed routing stuck on two long nets. The tile is only 35% used, so spread out.",
-  "PL_TARGET_DENSITY_PCT": 50,
+  "//": "45, not the default 60: with two SRAMs the global router ended with 68 overflowed Metal3",
+  "//": "gcells and detailed routing stuck on two long nets (3 Dec, at 60). At 50 it routed, but the",
+  "//": "4 Dec harden with 116 more cells was stuck at 20 Metal3 shorts after 62 iterations. The cells",
+  "//": "take 27% of the tile, so spread out further.",
+  "PL_TARGET_DENSITY_PCT": 45,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
@@ -116,13 +118,6 @@
   "//": "Magic extracts the SRAM from its LEF abstract, so the power stripes crossing the macro's",
   "//": "Metal4 obstruction show up as illegal overlaps (there is no metal there in the GDS).",
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
-
-  "//": "Repair slew and capacitance again after global routing, with the routed wire lengths.",
-  "//": "Without it (the default), each frame-buffer mask byte and data bit, which drives 8 SRAM pins",
-  "//": "across the macro's 784 um, reached 1.4 ns of slew against the macro's 0.595 ns limit",
-  "//": "(68 SRAM pins, 3 Dec 60 MHz harden): the post-placement repair could not see the detour",
-  "//": "the router takes around the blocked macros.",
-  "RUN_POST_GRT_DESIGN_REPAIR": true,
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 

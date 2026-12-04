@@ -15,7 +15,8 @@ module reflex_seq (
     input  logic       rst_n,
 
     input  logic       run,          // CTRL.run
-    input  logic       init,         // restart at state 0
+    input  logic       init,         // restart at the START state
+    input  logic [5:0] start,        // START register: where init restarts
     input  logic       step,         // allow one rule to fire then stop
 
     input  logic       fire,         // a rule matched (only when armed)
@@ -64,7 +65,7 @@ if (!rst_n) begin
 	fcnt     <= 3'd0;
 	stepping <= 1'b0;
 end else if (init) begin
-	state    <= 6'd0;
+	state    <= start;
 	phase    <= PH_FETCH;
 	fcnt     <= 3'd0;
 	stepping <= step;

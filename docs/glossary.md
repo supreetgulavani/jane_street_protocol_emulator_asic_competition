@@ -169,7 +169,7 @@ Event vector, used for `live`, `pend` and `seen` (29 bits):
 | `a_tmr_op` | 41:38 | timer op | timer |
 | `a_const_idx` | 45:42 | constant table index | timer |
 | `a_next` | 51:46 | next state | `nxt_state` |
-| `a_rsvd` | 57:52 | reserved (zero), freed by pairing branch targets | unused |
+| `a_link` | 57 | call `next` (link ← state + 1), or return when `next` = 63 | `nxt_state`, `link` |
 | `a_alt_cond` | 59:58 | what `alt` tests | data |
 | `a_f_event` | 60 | set EVT | `evt_set` |
 | `a_f_error` | 61 | set the rule error flag | `err_rule` |

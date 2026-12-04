@@ -48,7 +48,7 @@ def test_examples_compile_without_warnings(path):
 def test_pack_unpack_roundtrip():
     f = dict(src=17, evt=1, qual_en=1, qual_src=13, qual_lvl=1, tmr_cond=3, p1_ch=12,
              p1_op=6, p2_ch=3, p2_op=4, data_op=5, smp_src=15, cnt_op=3, tmr_op=11,
-             const_idx=9, next=63, lane_op=6, mem_op=2, rsvd=1, alt_cond=2, f_event=1, f_error=0,
+             const_idx=9, next=63, lane_op=6, mem_op=2, link=1, alt_cond=2, f_event=1, f_error=0,
              f_halt=1, f_alt_only=1)
     assert I.unpack(I.pack(**f)) == f
     with pytest.raises(ValueError):
@@ -213,7 +213,7 @@ def test_branch_targets_are_numbered_in_pairs():
     n = img.state_num
     assert n["S"] == 0 and n["U"] % 2 == 0 and n["V"] == n["U"] | 1
     w = I.unpack(img.words[4 * n["T"]])
-    assert w["next"] == n["U"] and w["rsvd"] == 0
+    assert w["next"] == n["U"] and w["link"] == 0
 
 
 def test_branch_pair_conflicts_are_refused():
@@ -268,6 +268,39 @@ def test_lane_slots():
         r"slot address", header=hdr)
     bad("const X = slot 0x10 len 32\nstate S:\n  on host_go: nop\n",
         r"slot length", header=hdr)
+
+
+def test_call_and_return():
+    """A call stores next = SUB with the link bit, and its continuation is
+    numbered right after the caller; a return stores next = 63."""
+    src = (HDR + "state S:\n  on a rise: call SUB1 -> C\n"
+           "state C:\n  on a fall: call SUB -> D else E\n"
+           "state D:\n  on a rise: -> S\nstate E:\n  on a rise: -> S\n"
+           "state SUB:\n  on a rise: cnt-- -> return | cnt==0 -> return2\n"
+           "state SUB1:\n  on a rise: -> return\n")
+    img = compile_text(src)
+    n = img.state_num
+    assert n["S"] == 0 and n["C"] == 1 and n["D"] == 2 and n["E"] == 3
+    call, ret = I.unpack(img.words[4 * n["C"]]), I.unpack(img.words[4 * n["SUB"]])
+    assert (call["next"], call["link"]) == (n["SUB"], 1)
+    assert (ret["next"], ret["link"], ret["alt_cond"]) == (I.RET_STATE, 1, I.A_CNTZ)
+    sub = "state SUB:\n  on a rise: -> return\n"
+    bad("state S:\n  on a rise: call SUB -> S\n" + sub, r"another state than this one")
+    bad("state S:\n  on a rise: call SUB -> T | cnt==0 -> T\nstate T:\n  on a rise: nop\n"
+        + sub, r"cannot also branch")
+    bad("state S:\n  on a rise: call SUB -> T\nstate T:\n  on a rise: nop\n"
+        "state SUB:\n  on a rise: -> SUB\n", r"never returns")
+    bad("state S:\n  on a rise: call SUB -> T\nstate T:\n  on a rise: nop\n"
+        "state SUB:\n  on a rise: call SUB2 -> R\nstate R:\n  on a rise: -> return\n"
+        "state SUB2:\n  on a rise: -> return\n", r"cannot nest")
+    bad("state S:\n  on a rise: call SUB -> T\nstate T:\n  on a rise: nop\n"
+        "state SUB:\n  on a rise: cnt-- -> return | cnt==0 -> return2\n", r"second exit")
+    bad("state S:\n  on a rise: -> return | cnt==0 -> S\n", r"a return is")
+    bad("state S:\n  on a rise: -> T else U\nstate T:\n  on a rise: nop\n"
+        "state U:\n  on a rise: nop\n", r"only for a call")
+    # the continuation must follow the caller: two calls cannot share one
+    bad("state S:\n  on a rise: call SUB -> T\nstate X:\n  on a rise: call SUB -> T\n"
+        "state T:\n  on a rise: -> X\n" + sub, r"cannot be numbered")
 
 
 def test_frame_buffer_ops():

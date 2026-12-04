@@ -70,6 +70,25 @@ branch is taken.
 
 Without `->` a rule stays in its state, which costs no rule fetch.
 
+**Subroutines.** `call SUB -> CONT` goes to `SUB` and remembers to come back
+to `CONT`; in the subroutine, `-> return` goes back. A subroutine can have a
+second exit: `-> return | cnt==0 -> return2`, which needs
+`call SUB -> CONT else CONT2` at each call. The engine saves the calling
+state + 1, so the compiler numbers `CONT` right after the caller (and
+`CONT2` right after `CONT`); it reports when the branch pairs and calls
+cannot all be placed. One level only: a subroutine cannot call, and a call
+cannot also branch. Calls and returns change state, so they cost a rule
+fetch like any other move, and the timing checks count them that way.
+
+    state GET:
+      on always: call RXBYTE -> MORE else LAST    # LAST once cnt reaches 0
+    state RXBYTE:
+      on lane byte: cnt-- -> return | cnt==0 -> return2
+
+**Start state.** The program starts at state 0. The host can make init start
+anywhere else with the START register (CSR 29, bits 5:0), so two programs
+can share the rule memory; START reads back the link register in bits 13:8.
+
 ## Checks
 
 Errors (no output is produced):

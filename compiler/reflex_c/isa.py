@@ -43,7 +43,7 @@ FIELDS = {
     "next":      (46, 6),
     "lane_op":   (52, 3),   # serial lane operation (bits freed by next | 1)
     "mem_op":    (55, 2),   # frame buffer: 1 ptr <- const, 2 sr <- mem[ptr++], 3 mem[ptr++] <- sr
-    "rsvd":      (57, 1),   # reserved: link register (item 10). Zero today.
+    "link":      (57, 1),   # 1: call next (link <- state + 1), or with next = 63: return
     "alt_cond":  (58, 2),
     "f_event":   (60, 1),
     "f_error":   (61, 1),
@@ -98,6 +98,9 @@ CSR_LANE_CFG, CSR_LANE_BIT, CSR_CRC_POLY, CSR_CRC_INIT = 17, 18, 19, 20
 CSR_CRC_RESIDUE, CSR_LANE_SYNC, CSR_CRC_VALUE = 21, 22, 23
 # frame buffer: 2 KB beside the lane (src/reflex_frame.sv)
 CSR_FBUF_ADDR, CSR_FBUF_DATA, CSR_FBUF_TX, CSR_FBUF_RX, CSR_FBUF_RXCNT = 24, 25, 26, 27, 28
+# subroutines: START [5:0] state that init starts from; read: [13:8] the link register
+CSR_START = 29
+RET_STATE = 63          # next = 63 with the link bit: return
 FBUF_SIZE = 2048
 FBUF_LEN_SHIFT = 11      # FBUF_TX: [10:0] base, [22:11] length
 FBUF_LANE = 1 << 31      # FBUF_TX / FBUF_RX: the lane uses the buffer instead of the FIFO
