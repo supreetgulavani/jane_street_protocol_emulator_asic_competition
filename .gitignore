@@ -18,3 +18,7 @@ formal/reflex_*/
 .venv/
 tt/
 runs-local.log
+fpga/out/
+fpga/sim/sim_build/
+fpga/sim/results.xml
+fpga/sim/__pycache__/

@@ -85,6 +85,18 @@ fetch like any other move, and the timing checks count them that way.
     state RXBYTE:
       on lane byte: cnt-- -> return | cnt==0 -> return2
 
+**Pass-through.** `pass SRC -> DST` (up to two, in the header) makes the
+chip a wire: DST copies SRC through the synchronizer only, 2 clock edges
+later, with no rule involved (the rule engine's reaction is 4). DST's own
+output flop is XORed in, so with DST idling at 0 the copy is plain, a rule
+that drives DST 1 inverts it, and `toggle DST` flips it: the rules, which can
+still watch SRC as an input, pick the bit to corrupt.
+`programs/uart_bitflip.rfx` passes a UART through and flips data bit 3 of
+the 5th byte (`test_pass`). A route is one-way, so it suits UART, SPI and
+similar lines, not a shared open-drain bus. The lane, while it transmits,
+wins on its channels. The routes are the PASS register (CSR 30), which
+every program load writes (0 without a `pass` line).
+
 **Start state.** The program starts at state 0. The host can make init start
 anywhere else with the START register (CSR 29, bits 5:0), so two programs
 can share the rule memory; START reads back the link register in bits 13:8.

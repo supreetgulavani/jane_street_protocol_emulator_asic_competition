@@ -303,6 +303,25 @@ def test_call_and_return():
         "state T:\n  on a rise: -> X\n" + sub, r"cannot be numbered")
 
 
+def test_pass_routes():
+    """'pass SRC -> DST' fills the PASS register: {enable, dst, src} per route."""
+    hdr = ("clock 60MHz\npin a = in[0]\npin b = in[1]\npin y = out[0] idle 0\n"
+           "pin u = uio[3] push-pull idle 0\npin z = out[1] idle 1\n")
+    img = compile_text(hdr + "pass a -> y\npass b -> u\nstate S:\n  on a rise: nop\n")
+    assert img.pass_cfg == (1 << 8 | 8 << 4 | 8) | (1 << 8 | 3 << 4 | 9) << 16
+    assert (I.CSR_PASS, img.pass_cfg) in img.csr_writes()
+    assert "iCall write_PASS" in img.pdl()
+    assert compile_text(hdr + "state S:\n  on a rise: nop\n").pass_cfg == 0
+    body = "state S:\n  on a rise: nop\n"
+    bad("pass y -> u\n" + body, r"dedicated output", header=hdr)
+    bad("pass a -> b\n" + body, r"dedicated input", header=hdr)
+    bad("pass u -> u\n" + body, r"to itself", header=hdr)
+    bad("pass a -> y\npass b -> y\n" + body, r"already has a route", header=hdr)
+    bad("pass a -> y\npass b -> u\npass a -> z\n" + body, r"at most two", header=hdr)
+    img = compile_text(hdr + "pass a -> z\n" + body)
+    assert any("starts inverted" in w for w in img.warnings)
+
+
 def test_frame_buffer_ops():
     img = compile_text(HDR + "const BASE = 512\n"
                        "state S:\n  on a rise: ptr = BASE -> T\n"

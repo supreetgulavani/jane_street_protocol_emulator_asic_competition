@@ -22,6 +22,7 @@ module reflex_host (
     output logic        run,
     output logic        init,
     output logic [5:0]  start_state,  // START: the state init starts from
+    output logic [31:0] pass_cfg,     // PASS: two pin-to-pin routes
     output logic        step,
     output logic        go_evt,
     output logic        srst,
@@ -108,7 +109,7 @@ localparam logic [6:0] CSR_CTRL = 7'd0, CSR_STATUS = 7'd1, CSR_RULE_ADDR = 7'd2,
 						CSR_CRC_INIT = 7'd20, CSR_CRC_RESIDUE = 7'd21, CSR_LANE_SYNC = 7'd22,
 						CSR_CRC_VALUE = 7'd23, CSR_FBUF_ADDR = 7'd24, CSR_FBUF_DATA = 7'd25,
 						CSR_FBUF_TX = 7'd26, CSR_FBUF_RX = 7'd27, CSR_FBUF_RXCNT = 7'd28,
-						CSR_START = 7'd29;
+						CSR_START = 7'd29, CSR_PASS = 7'd30;
 localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
 
 //serial front
@@ -295,6 +296,7 @@ if (!rst_n) begin
 	crc_residue   <= 32'd0;
 	lane_sync     <= 16'd0;
 	start_state   <= 6'd0;
+	pass_cfg      <= 32'd0;
 	err           <= 5'd0;
 	evt           <= 1'b0;
 end else begin
@@ -349,6 +351,7 @@ end else begin
 		CSR_CRC_RESIDUE: crc_residue <= wdata;
 		CSR_LANE_SYNC:   lane_sync   <= wdata[15:0];
 		CSR_START:       start_state <= wdata[5:0];
+		CSR_PASS:        pass_cfg    <= wdata & 32'h01FF_01FF;
 		default: ;
 	endcase
 	end
@@ -391,6 +394,7 @@ case (raddr)
 	CSR_FBUF_RX:    rdata = fb_rx_cfg;
 	CSR_FBUF_RXCNT: rdata = {20'd0, fb_rx_cnt};
 	CSR_START:      rdata = {18'd0, link, 2'd0, start_state};
+	CSR_PASS:       rdata = pass_cfg;
 	default:        rdata = 32'd0;
 endcase
 end

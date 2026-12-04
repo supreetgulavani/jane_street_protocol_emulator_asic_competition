@@ -2,9 +2,10 @@
 
 **Status: lane core built and tested (2 Dec 2026)**: `src/reflex_lane.sv`, the
 reference model, the compiler's `lane` line, and `test/test_lane.py` (USB-,
-Ethernet- and CAN-style frames, loopback plus independent decoders). Still to
-do: the USB device and 10BASE-T programs, pass-through and the link
-register.
+Ethernet- and CAN-style frames, loopback plus independent decoders). Since
+built: rule-chosen frame-buffer slots, subroutines (the link register) and
+pass-through (`docs/compiler.md`). Still to do: the USB device and 10BASE-T
+programs.
 
 **Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 2 KB, a second
 `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance `u_core.u_frame.u_sram`): a byte write
@@ -84,7 +85,7 @@ The 6 rule bits freed by the re-encoding (57:52) become:
 
 | Bits | Field | Values |
 |---|---|---|
-| 54:52 | `lane_op` | **built:** 0 none, 1 TX (`lane tx`), 2 TX with CRC appended (`lane tx_crc`), 3 abort (`lane abort`), 4 RX (`lane rx`), 5 RX stop (`lane rx_stop`), 6 CRC reset (`crc reset`), 7 free (pass-through, item 12) |
+| 54:52 | `lane_op` | **built:** 0 none, 1 TX (`lane tx`), 2 TX with CRC appended (`lane tx_crc`), 3 abort (`lane abort`), 4 RX (`lane rx`), 5 RX stop (`lane rx_stop`), 6 CRC reset (`crc reset`), 7 free (pass-through needed no encoding: it is the PASS register) |
 | 56:55 | `mem_op` | **built:** 0 none, 1 `ptr = <const>`, 2 `load_mem` (sr ← mem[ptr++], visible from the next cycle; no other data op in that rule), 3 `store_mem` (mem[ptr++] ← sr after this rule's data op) |
 | 57 | `link` | **built:** subroutine call / return (item 10, `docs/compiler.md`) |
 

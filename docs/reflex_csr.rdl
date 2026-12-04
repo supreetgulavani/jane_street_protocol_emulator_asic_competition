@@ -41,4 +41,25 @@ addrmap reflex_csr {
     reg { field {} match[7:0] = 0; field {} mask[15:8] = 0; } MATCH @ 0x30;
     reg { default sw = r; field {} id[31:0] = 0x52464C58; } ID @ 0x34;
     reg { field {} filter[12:0] = 0; } FILTER @ 0x38;
+
+    // serial lane (docs/lane.md)
+    reg { field {} cfg[31:0] = 0; } LANE_CFG @ 0x44;
+    reg { field {} period[15:0] = 0; } LANE_BIT @ 0x48;
+    reg { field {} poly[31:0] = 0; } CRC_POLY @ 0x4C;
+    reg { field {} init[31:0] = 0; } CRC_INIT @ 0x50;
+    reg { field {} residue[31:0] = 0; } CRC_RESIDUE @ 0x54;
+    reg { field {} sync[15:0] = 0; } LANE_SYNC @ 0x58;
+    reg { default sw = r; default hw = w; field {} crc[31:0]; } CRC_VALUE @ 0x5C;
+
+    // frame buffer (docs/lane.md)
+    reg { field { hw = rw; we; } ptr[10:0] = 0; } FBUF_ADDR @ 0x60;
+    reg { field { hw = rw; swacc; swmod; } data[7:0] = 0; } FBUF_DATA @ 0x64;
+    reg { field {} base[10:0] = 0; field {} len[22:11] = 0; field {} lane[31:31] = 0; } FBUF_TX @ 0x68;
+    reg { field {} base[10:0] = 0; field {} lane[31:31] = 0; } FBUF_RX @ 0x6C;
+    reg { default sw = r; default hw = w; field {} count[11:0]; } FBUF_RXCNT @ 0x70;
+
+    // subroutines and pass-through (docs/compiler.md)
+    reg { field {} start[5:0] = 0; field { sw = r; hw = w; } link[13:8]; } START @ 0x74;
+    reg { field {} src0[3:0] = 0; field {} dst0[7:4] = 0; field {} en0[8:8] = 0;
+          field {} src1[19:16] = 0; field {} dst1[23:20] = 0; field {} en1[24:24] = 0; } PASS @ 0x78;
 };

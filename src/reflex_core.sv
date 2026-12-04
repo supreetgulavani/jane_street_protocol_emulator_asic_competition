@@ -30,6 +30,7 @@ module reflex_core(
 // host <-> engine
 logic        run, init, step, go_evt, srst;
 logic [5:0]  start_state, link;
+logic [31:0] pass_cfg;
 logic [7:0]  cfg_init_oe, cfg_match, cfg_mask;
 logic [12:0] cfg_init_val, cfg_filter;
 logic        cfg_msb_first;
@@ -179,18 +180,18 @@ reflex_mem u_mem(
 `ifdef FORMAL_NO_HOST
 // Proof builds cut the host port out: every signal it drives may take any
 // value in any cycle. What is proven then holds for every possible host.
-(* anyseq *) logic [383:0] f_host;
+(* anyseq *) logic [415:0] f_host;
 assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		cfg_init_val, cfg_msb_first, cfg_match, cfg_mask, h_mem_wen, h_mem_ren,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
 		rx_pop, cfg_filter, lane_cfg, lane_period, crc_poly, crc_init, crc_residue,
 		lane_sync, fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx,
-		fb_wdata, start_state} = f_host[375:0];
+		fb_wdata, start_state, pass_cfg} = f_host[407:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
                           sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, crc_value, fb_hptr, fb_hdata,
-                          fb_tx_cfg[30:23], fb_rx_cfg[30:11], fb_rx_cnt, link, f_host[383:376]};
+                          fb_tx_cfg[30:23], fb_rx_cfg[30:11], fb_rx_cnt, link, f_host[415:408]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -202,6 +203,7 @@ reflex_host u_host (
 	.run          (run),
 	.init         (init),
 	.start_state  (start_state),
+	.pass_cfg     (pass_cfg),
 	.step         (step),
 	.go_evt       (go_evt),
 	.srst         (srst),
@@ -374,15 +376,31 @@ reflex_lane u_lane (
 // PADS: while the lane transmits, it drives its channels (lane_cfg[11:8]
 // and [15:12]) instead of the output flops. On an open-drain channel it can
 // only pull low or let go, like any rule.
+// PASS-THROUGH (PASS register): route r copies the synchronized level of pin
+// pass_cfg[16r+3:16r] to channel pass_cfg[16r+7:16r+4] when pass_cfg[16r+8] is
+// set, 2 clock edges after the pin changed (the synchronizer). The channel's
+// own output flop is XORed in: a rule that drives it 1 inverts the route, and
+// 'toggle' flips it, so rules can corrupt one chosen bit of the traffic.
+// The lane, while it transmits, still wins on its channels.
+logic [3:0] ps0, pd0, ps1, pd1;
+logic       pe0, pe1, pl0, pl1;
+assign {pe0, pd0, ps0} = pass_cfg[8:0];
+assign {pe1, pd1, ps1} = pass_cfg[24:16];
+assign pl0 = (ps0 < 4'd13) ? pin_sync[ps0] : 1'b0;
+assign pl1 = (ps1 < 4'd13) ? pin_sync[ps1] : 1'b0;
 genvar pc;
 generate
 for (pc = 0; pc < 13; pc++) begin : g_pad
-	logic own, lv;
+	logic own, lv, r0, r1, pv;
 	assign own = (lane_own_p && lane_cfg[11:8] == pc) || (lane_own_n && lane_cfg[15:12] == pc);
 	assign lv  = (lane_own_p && lane_cfg[11:8] == pc) ? lane_lvl_p : lane_lvl_n;
-	assign out_val[pc] = own ? lv : io_val[pc];
+	assign r0  = pe0 && (pd0 == pc);
+	assign r1  = pe1 && (pd1 == pc);
+	assign pv  = (r0 ? pl0 : pl1) ^ io_val[pc];
+	assign out_val[pc] = own ? lv : ((r0 | r1) ? pv : io_val[pc]);
 	if (pc < 8) begin : g_oe
-		assign out_oe[pc] = own ? (cfg_od[pc] ? ~lv : 1'b1) : io_oe[pc];
+		assign out_oe[pc] = own ? (cfg_od[pc] ? ~lv : 1'b1)
+		                  : (r0 | r1) ? (cfg_od[pc] ? ~pv : 1'b1) : io_oe[pc];
 	end
 end
 endgenerate
@@ -459,7 +477,7 @@ reflex_data u_data (
 
 // fire_idx is only used inside reflex_rules; exported for debug/formal
 logic _unused;
-assign _unused = &{1'b0, fire_idx};
+assign _unused = &{1'b0, fire_idx, pass_cfg[31:25], pass_cfg[15:9]};
 
 // The lane transmits from the TX FIFO, or from the frame buffer when
 // FBUF_TX[31] is set or a rule chose a slot ('lane tx from'); it receives into
@@ -567,6 +585,8 @@ logic f_rule_ok, f_edge, f_trig;
 assign f_rule_ok = !cfg_filter[f_p]                              // unfiltered pin
 				&& !(lane_cfg[16] && lane_cfg[11:8] == f_c)       // channel not routed
 				&& !(lane_cfg[17] && lane_cfg[15:12] == f_c)      // to the lane
+				&& !(pass_cfg[8] && pass_cfg[7:4] == f_c)         // or to a
+				&& !(pass_cfg[24] && pass_cfg[23:20] == f_c)      // pass-through route
 				&& (f_cache0[4:0] == 5'd16 + {1'b0, f_p})        // src = pin f_p
 				&& (f_cache0[6:5] == {1'b0, f_fall})            // rise / fall
 				&& !f_cache0[7] && (f_cache0[14:13] == 2'd0)    // no conditions
@@ -578,6 +598,10 @@ assign f_trig = rst_n && (f_age >= 4'd4) && armed && f_rule_ok && f_edge;
 
 logic f_t1, f_t2, f_i1, f_i2;
 logic f_val_t, f_oe_t, f_init_t;
+// the host may route f_c through a pass-through at any time; the claim is
+// about a channel that the rules drive, so it holds while f_c is not routed
+logic f_passed;
+assign f_passed = (pass_cfg[8] && pass_cfg[7:4] == f_c) || (pass_cfg[24] && pass_cfg[23:20] == f_c);
 always_ff @(posedge clk) begin
 	f_val_t <= out_val[f_c];
 	f_oe_t  <= out_oe[f_c[2:0]];
@@ -591,7 +615,7 @@ end
 always_ff @(posedge clk) begin
 	assume (f_p < 4'd13);
 	assume (f_c < 4'd13);
-	if (rst_n && f_t2 && !f_i2 && !f_i1) begin
+	if (rst_n && f_t2 && !f_i2 && !f_i1 && !f_passed) begin
 	if (f_c >= 4'd8) begin
 		assert (out_val[f_c] == !f_low);
 	end else if (cfg_od[f_c[2:0]]) begin
@@ -605,7 +629,7 @@ always_ff @(posedge clk) begin
 	// ... and not one cycle sooner: in the cycle after the trigger the
 	// channel still holds the value it had in the trigger cycle. Together
 	// with the assertion above this pins the reaction to exactly 4 edges.
-	if (rst_n && f_t1 && !f_init_t) begin
+	if (rst_n && f_t1 && !f_init_t && !f_passed) begin
 	if (f_c >= 4'd8) assert (out_val[f_c] == f_val_t);
 	else             assert (out_oe[f_c[2:0]] == f_oe_t && out_val[f_c] == f_val_t);
 	end

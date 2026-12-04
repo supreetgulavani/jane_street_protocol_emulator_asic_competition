@@ -100,6 +100,8 @@ CSR_CRC_RESIDUE, CSR_LANE_SYNC, CSR_CRC_VALUE = 21, 22, 23
 CSR_FBUF_ADDR, CSR_FBUF_DATA, CSR_FBUF_TX, CSR_FBUF_RX, CSR_FBUF_RXCNT = 24, 25, 26, 27, 28
 # subroutines: START [5:0] state that init starts from; read: [13:8] the link register
 CSR_START = 29
+# pass-through: route r in [16r+8:16r] = {enable, dst channel[3:0], src pin[3:0]}
+CSR_PASS = 30
 RET_STATE = 63          # next = 63 with the link bit: return
 FBUF_SIZE = 2048
 FBUF_LEN_SHIFT = 11      # FBUF_TX: [10:0] base, [22:11] length

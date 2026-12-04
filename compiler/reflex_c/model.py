@@ -54,6 +54,7 @@ class Model:
         self.mask = 0
         self.start = 0         # START: the state init starts from
         self.link = 0          # the return state of a call
+        self.pass_cfg = 0      # PASS: two pin-to-pin routes
         self.err = 0
         self.evt = 0
         self.const = [0] * I.N_CONST
@@ -109,7 +110,23 @@ class Model:
             (1 if self.err else 0) << 2) | (((self._pads()[0] >> 8) & 0x1F) << 3)
 
     def _pads(self):
-        return self.lane.pads(self.lane_cfg, self.od, self.out_val, self.out_oe)
+        # pass-through routes (synchronized pin XOR the channel's output flop),
+        # then the lane on its channels while it transmits
+        val, oe = self.out_val, self.out_oe
+        fe = self.filt_en
+        lvl = ((self.s2 & ~fe) | (self.fv & fe)) & 0x1FFF   # pin_sync after this edge
+        routes = [((self.pass_cfg >> (16 * r)) & 0x1FF) for r in (1, 0)]  # route 0 wins
+        for rt in routes:
+            src, dst, en = rt & 15, (rt >> 4) & 15, (rt >> 8) & 1
+            if not en or dst > 12:
+                continue
+            pl = (lvl >> src) & 1 if src < 13 else 0
+            pv = pl ^ ((self.out_val >> dst) & 1)
+            val = (val & ~(1 << dst)) | (pv << dst)
+            if dst < 8:
+                o = (1 - pv) if (self.od >> dst) & 1 else 1
+                oe = (oe & ~(1 << dst)) | (o << dst)
+        return self.lane.pads(self.lane_cfg, self.od, val, oe)
 
     @property
     def uio_out(self):
@@ -165,6 +182,8 @@ class Model:
             return self.filt_en
         if addr == I.CSR_START:
             return self.start | (self.link << 8)
+        if addr == I.CSR_PASS:
+            return self.pass_cfg
         regs = {I.CSR_LANE_CFG: self.lane_cfg, I.CSR_LANE_BIT: self.lane_period,
                 I.CSR_CRC_POLY: self.crc_poly, I.CSR_CRC_INIT: self.crc_init,
                 I.CSR_CRC_RESIDUE: self.crc_residue, I.CSR_LANE_SYNC: self.lane_sync,
@@ -628,6 +647,8 @@ class Model:
                 s.lane_sync = wdata & 0xFFFF
             elif waddr == I.CSR_START:
                 s.start = wdata & 0x3F
+            elif waddr == I.CSR_PASS:
+                s.pass_cfg = wdata & 0x01FF01FF
         if srst:
             n_tx, n_rx = [], []
             n_err, n_evt = 0, 0

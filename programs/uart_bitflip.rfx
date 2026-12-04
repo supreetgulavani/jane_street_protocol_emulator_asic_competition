@@ -1,0 +1,32 @@
+# UART man-in-the-middle: the chip is the wire between two devices, and it
+# flips one chosen bit (data bit 3 of the 5th byte), then raises EVT.
+# Every other bit passes through untouched, 2 clock edges late (33 ns at
+# 60 MHz): 'pass' routes the line through the synchronizer, not the rules.
+# The rules only watch the line (the same pin, as an input) and time the
+# flip: 'toggle y' inverts the route for one bit time, then restores it.
+#
+# Change N to pick the byte, T_TO_BIT for the bit (start bit + 3 data bits),
+# BIT for the baud rate; nothing else changes.
+
+clock 60MHz
+pin a = in[0]                     # from device A
+pin y = out[0] idle 0             # to device B (idle 0: the route is a plain copy)
+pass a -> y
+
+const BIT      = 115200 baud
+const BYTE     = 115200 baud * 9.5   # start edge to the middle of the stop bit
+const T_TO_BIT = 115200 baud * 4     # start edge to data bit 3
+const N        = 4                   # bytes passed untouched before the target
+
+state IDLE:
+  on host_go: cnt = N -> SKIP
+state SKIP:
+  on a fall: timer A = BYTE -> STOP
+state STOP:
+  on timer A: cnt-- -> SKIP | cnt==0 -> TARGET
+state TARGET:
+  on a fall: timer A = T_TO_BIT -> FLIP
+state FLIP:
+  on timer A: toggle y; timer A = BIT -> BACK
+state BACK:
+  on timer A: toggle y; event -> IDLE
