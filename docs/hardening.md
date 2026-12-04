@@ -1,22 +1,32 @@
 # Hardening REFLEX
 
-**Status: hardened with both SRAMs at 60 MHz (3 Dec 2026, commit f4ac31e,
-1 h 13 min on Actions).** LVS and antenna pass; IR drop reports all shapes on
-VPWR and VGND connected (worst drop 0.17 / 0.20 mV); precheck passes every
-check (full KLayout DRC included); the gate-level suite passes 57 of 57, frame
-buffer and lane included. Timing at 16.667 ns: worst setup slack 1.60 ns (slow
-corner, a host-parser path from `u_host.st_rx`), worst hold slack 0.10 ns
-(fast), no violations. 20 525 standard cells, 38.6% of the tile used (27.4% by
-cells). The 20 ns harden before it (commit 6cf890c) had 4.97 ns of setup slack.
+**Status: hardened with both SRAMs at 60 MHz (4 Dec 2026, commit 3d31a72, on
+Actions and locally).** Precheck passes every check (full KLayout DRC
+included); the gate-level suite passes 60 of 60, frame-buffer slots and
+subroutines included. LVS and antenna pass; IR drop reports all shapes on VPWR and VGND
+connected (worst drop 0.16 / 0.20 mV); detailed routing is clean after 4
+iterations. Timing at 16.667 ns: worst setup slack 3.08 ns (slow corner),
+worst hold slack 0.13 ns (fast), no violations. 19 812 standard cells, 38.6% of
+the tile used (27.4% by cells). This includes the frame-buffer slots and the
+subroutine register. The harden of 3 Dec (commit f4ac31e, before both) had
+1.60 ns of setup slack and passed the precheck and 57 of 57 gate-level tests.
+
+What changed the timing, in `src/config.json`: `PL_TARGET_DENSITY_PCT` 45 (for
+routing, see below) stretched one path to an 837 um unbuffered wire from a
+weak gate, and setup failed by 1.04 ns; `DESIGN_REPAIR_MAX_WIRE_LENGTH` 400
+(every longer wire is buffered in the post-placement repair; the default 0 never
+does) and `PL_TIMING_DRIVEN` fixed it, both before global routing.
 
 Left over, none of which fails the flow or the precheck:
 
-- **Max slew, 90 pins at the slow corner**, 68 of them on SRAM inputs: 48 on
-  the frame buffer's `A_BM`, 16 on its `A_DIN`, 4 on the rule memory's
-  `A_DIN`. Each frame-buffer mask byte and data bit drives 8 macro pins spread
-  across the macro's 784 um, up to about 1.4 ns against the macro's 0.595 ns
-  limit, so its timing there is extrapolated.
-- Max cap: 5 drivers, up to 0.36 pF against 0.30.
+- **Max slew, 59 pins at the slow corner, all SRAM inputs** (no standard cell
+  left): 40 on the frame buffer's `A_BM`, 11 on its `A_DIN`, its `A_MEN` and
+  `A_WEN`, 6 on the rule memory's `A_DIN`; worst 0.98 ns against the macro's
+  0.595 ns limit (it was 1.4 ns), so the macro's timing there is extrapolated.
+  Each byte-enable of the frame buffer's bit mask drives 8 mask pins spread
+  across the macro.
+- Max cap: 9 pins, the worst the rule memory's own `A_DOUT` outputs
+  (0.075 pF against 0.064).
 
 ## What is ready
 
