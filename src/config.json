@@ -19,6 +19,15 @@
   "//": "take 27% of the tile, so spread out further.",
   "PL_TARGET_DENSITY_PCT": 45,
 
+  "//": "At 45 the cells spread out, and the 4 Dec harden failed setup at the slow corner by 1.04 ns on",
+  "//": "one path: a weak gate driving an 837 um wire to a frame-buffer flop beside the frame SRAM.",
+  "//": "Buffer every wire longer than 400 um in the post-placement repair (0, the default, never",
+  "//": "does), which also splits the frame-buffer SRAM inputs that run across the macro (most of the",
+  "//": "slew warnings), and place for timing. Both act before global routing, so nothing reshuffles",
+  "//": "the routes afterwards (the post-route repair of 4 Dec did, and routing failed).",
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 400,
+  "PL_TIMING_DRIVEN": true,
+
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "//": "60 MHz: 10BASE-T's half-bit is 3 cycles (2.5 at 50 MHz). The 20 ns harden of 3 Dec had",
