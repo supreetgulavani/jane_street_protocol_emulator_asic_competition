@@ -271,12 +271,17 @@ class Model:
         active = bool((s.run or s.stepping) and s.phase != I.PH_IDLE)
         evA = 1 if (active and s.runA and s.tA <= 2) else 0
         evB = 1 if (active and s.runB and s.tB <= 2) else 0
+        a_exec, a_lane, a_mem = s.phase == I.PH_EXEC, (s.act >> 52) & 7, (s.act >> 55) & 3
+        f_go = s.frame.go(a_exec, a_lane)
+        f_slot_tx = a_exec and a_mem == I.M_PTR and a_lane in (I.L_TX, I.L_TX_CRC)
+        ln_exec = (a_exec and not f_slot_tx) or f_go
+        ln_op = (I.L_TX_CRC if s.frame.go_crc else I.L_TX) if f_go else a_lane
+        fb_tx, fb_rx = s.frame.tx_buf(), s.frame.rx_buf()
         ln_pop, ln_push, ln_byte, ln_ev = s.lane.step(
             s.lane_cfg, s.lane_period, s.crc_poly, s.crc_init, s.crc_residue, s.lane_sync,
-            s.phase == I.PH_EXEC, (s.act >> 52) & 7, init,
-            *((s.frame.b_empty(), s.frame.b_head()) if (s.frame.tx_cfg >> 31) & 1
+            ln_exec, ln_op, init,
+            *((s.frame.b_empty(), s.frame.b_head()) if fb_tx
               else (len(s.tx) == 0, s.tx[0] if s.tx else 0)), lvl)
-        fb_tx, fb_rx = (s.frame.tx_cfg >> 31) & 1, (s.frame.rx_cfg >> 31) & 1
         b_pop, b_push = (ln_pop if fb_tx else 0), (ln_push if fb_rx else 0)
         if fb_tx:
             ln_pop = 0
@@ -559,8 +564,8 @@ class Model:
         fa = I.unpack(s.act)
         s.frame.step(w(I.CSR_FBUF_ADDR), w(I.CSR_FBUF_DATA),
                      csr_re and raddr == I.CSR_FBUF_DATA, w(I.CSR_FBUF_TX), w(I.CSR_FBUF_RX),
-                     wdata, s.phase == I.PH_EXEC, fa["mem_op"], s.const[fa["const_idx"]],
-                     n_sr, b_pop, b_push, ln_byte)
+                     wdata, s.phase == I.PH_EXEC, fa["mem_op"], fa["lane_op"],
+                     s.const[fa["const_idx"]], n_sr, b_pop, b_push, ln_byte, init)
         if s.frame.sr_load():
             n_sr = s.frame.m_dout            # the byte a load_mem read last cycle
 
@@ -991,7 +996,8 @@ class Frame:
     """A line-for-line port of src/reflex_frame.sv."""
     REGS = ("rptr", "tptr", "waddr", "hwaddr", "hptr", "tleft", "bvalid", "blast",
             "tlast_q", "treq", "wpend", "hwpend", "hrreq", "bhead", "wbyte", "hwbyte",
-            "hdata", "rd_who", "tx_cfg", "rx_cfg", "rx_cnt", "m_dout")
+            "hdata", "rd_who", "tx_cfg", "rx_cfg", "rx_cnt", "m_dout",
+            "tsel", "rsel", "rbase", "go_pend", "go_crc")
     W_NONE, W_RULE, W_TX, W_HOST = 0, 1, 2, 3
 
     def __init__(self):
@@ -1010,8 +1016,19 @@ class Frame:
     def sr_load(self):
         return self.rd_who == self.W_RULE
 
-    def step(self, wr_addr, wr_data, rd_data, wr_tx, wr_rx, wdata, exec_, mem_op, cval,
-             sr_n, b_pop, b_push, b_byte):
+    def tx_buf(self):
+        return 1 if ((self.tx_cfg >> 31) & 1) or self.tsel else 0
+
+    def rx_buf(self):
+        return 1 if ((self.rx_cfg >> 31) & 1) or self.rsel else 0
+
+    def go(self, exec_, lane_op):
+        """Start the lane on a slot whose first byte has arrived (and no rule
+        lane operation this cycle)."""
+        return bool(self.go_pend and self.bvalid and not (exec_ and lane_op))
+
+    def step(self, wr_addr, wr_data, rd_data, wr_tx, wr_rx, wdata, exec_, mem_op, lane_op,
+             cval, sr_n, b_pop, b_push, b_byte, init=0):
         F = self
         n = {r: getattr(F, r) for r in self.REGS}
         rule_acc = exec_ and mem_op in (I.M_LOAD, I.M_STORE)
@@ -1050,9 +1067,9 @@ class Frame:
                 n["rd_who"] = self.W_RULE
         if g_w:
             n["wpend"] = 0
-        if b_push and (F.rx_cfg >> 31) & 1 and F.rx_cnt != 2048:
+        if b_push and F.rx_buf() and F.rx_cnt != 2048:
             n.update(wpend=1, wbyte=b_byte & 0xFF,
-                     waddr=((F.rx_cfg & 0x7FF) + (F.rx_cnt & 0x7FF)) & 0x7FF,
+                     waddr=(F.rbase + (F.rx_cnt & 0x7FF)) & 0x7FF,
                      rx_cnt=F.rx_cnt + 1)
         if g_t:
             n.update(treq=0, rd_who=self.W_TX, tptr=(F.tptr + 1) & 0x7FF,
@@ -1071,11 +1088,35 @@ class Frame:
             n.update(hwpend=1, hwbyte=wdata & 0xFF, hwaddr=F.hptr, hptr=(F.hptr + 1) & 0x7FF)
         if rd_data:
             n.update(hptr=(F.hptr + 1) & 0x7FF, hrreq=1)
+        # lane ops of the executing rule: a slot ('ptr' in the same rule) or not
+        slot = exec_ and mem_op == I.M_PTR
+        is_tx = exec_ and lane_op in (I.L_TX, I.L_TX_CRC)
+        is_rx = exec_ and lane_op == I.L_RX
+        if self.go(exec_, lane_op):
+            n["go_pend"] = 0
+        if exec_ and lane_op == I.L_ABORT:
+            n["go_pend"] = 0
+        if is_tx and not slot:
+            n["tsel"] = 0
+        if is_rx and not slot:
+            n["rsel"] = 0
+        if is_tx and slot:
+            ln = (cval >> 11) & 0x1F
+            n.update(tptr=cval & 0x7FF, tleft=ln, bvalid=0, treq=1 if ln else 0, tsel=1,
+                     go_pend=1 if ln else 0, go_crc=1 if lane_op == I.L_TX_CRC else 0)
+            if n["rd_who"] == self.W_TX:
+                n["rd_who"] = self.W_NONE        # a prefetch of the old frame: dropped
+        if is_rx and slot:
+            n.update(rbase=cval & 0x7FF, rx_cnt=0, wpend=0, rsel=1)
         if wr_tx:
             n.update(tx_cfg=wdata, tptr=wdata & 0x7FF, tleft=(wdata >> 11) & 0xFFF,
-                     bvalid=0, treq=1 if (wdata >> 11) & 0xFFF else 0)
+                     bvalid=0, treq=1 if (wdata >> 11) & 0xFFF else 0, tsel=0, go_pend=0)
+            if n["rd_who"] == self.W_TX:
+                n["rd_who"] = self.W_NONE
         if wr_rx:
-            n.update(rx_cfg=wdata, rx_cnt=0, wpend=0)
+            n.update(rx_cfg=wdata, rx_cnt=0, wpend=0, rsel=0, rbase=wdata & 0x7FF)
+        if init:
+            n["go_pend"] = 0
         # the memory: a write leaves the output register alone
         if wen:
             n["_write"] = (addr, din)

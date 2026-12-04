@@ -264,6 +264,16 @@ class _Compiler:
             if k == 0:
                 self.err(f"division by zero in {what}")
             scale = k if m.group(2) == "*" else 1.0 / k
+        ms = re.fullmatch(r"slot\s+(\S+)(?:\s+len\s+(\S+))?", base)
+        if ms and not m:
+            # a frame-buffer slot for 'lane tx from' / 'lane rx into': {len[4:0], addr[10:0]}
+            a = _parse_int(ms.group(1))
+            ln = _parse_int(ms.group(2)) if ms.group(2) else 0
+            if a is None or not 0 <= a < I.FBUF_SIZE:
+                self.err(f"{what}: slot address must be 0 to {I.FBUF_SIZE - 1}")
+            if ln is None or not 0 <= ln <= 31:
+                self.err(f"{what}: slot length must be 0 to 31 bytes")
+            return (ln << 11) | a, False, None
         t = _parse_time(base)
         if t is not None:
             return self.cycles(t * scale, what), True, t * scale
@@ -767,6 +777,18 @@ class _Compiler:
         if a in ("load_mem", "store_mem"):
             set_once("mem_op", I.M_LOAD if a == "load_mem" else I.M_STORE,
                      "frame buffer operation")
+            return
+        if m := re.fullmatch(r"lane\s+(tx|tx_crc)\s+from\s+(\S+)|lane\s+rx\s+into\s+(\S+)", a):
+            # the lane uses a frame-buffer slot chosen by this rule (docs/lane.md)
+            tx = m.group(1) is not None
+            set_once("lane_op", (I.L_TX if m.group(1) == "tx" else I.L_TX_CRC) if tx else I.L_RX,
+                     "lane operation")
+            set_once("mem_op", I.M_PTR, "frame buffer operation")
+            tok = m.group(2) if tx else m.group(3)
+            v = use_const(tok, "slot")
+            if tx and (v >> 11) == 0:
+                self.err(f"lane tx from {tok}: the slot has length 0; declare it as "
+                         f"'slot <addr> len <bytes>'")
             return
         lane_ops = {"lane tx": I.L_TX, "lane tx_crc": I.L_TX_CRC, "lane abort": I.L_ABORT,
                     "lane rx": I.L_RX, "lane rx_stop": I.L_RX_STOP, "crc reset": I.L_CRC_RESET}

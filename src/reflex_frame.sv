@@ -20,6 +20,7 @@
 module reflex_frame (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        init,
 
     // host: register writes and the FBUF_DATA read strobe
     input  logic        wr_addr,      // FBUF_ADDR  <- wdata[10:0]
@@ -37,7 +38,8 @@ module reflex_frame (
     // the executing rule
     input  logic        exec,
     input  logic [1:0]  mem_op,       // 1 ptr <- const, 2 sr <- mem[ptr++], 3 mem[ptr++] <- sr
-    input  logic [10:0] cval,
+    input  logic [2:0]  lane_op,      // with mem_op 1: the lane uses the slot cval = {len, addr}
+    input  logic [15:0] cval,
     input  logic [7:0]  sr_n,         // the shift register after this rule's data op
     output logic        sr_load,      // the cycle after a load_mem: sr <- sr_data
     output logic [7:0]  sr_data,
@@ -47,11 +49,18 @@ module reflex_frame (
     output logic        b_empty,
     output logic [8:0]  b_head,       // {last, byte}
     input  logic        b_push,
-    input  logic [7:0]  b_byte
+    input  logic [7:0]  b_byte,
+
+    // which source the lane uses, and the held-back start of a slot TX
+    output logic        tx_buf,       // the lane transmits from the buffer
+    output logic        rx_buf,       // the lane receives into the buffer
+    output logic        go,           // start the lane now (slot's first byte is here)
+    output logic        go_crc        // ... with the CRC appended
 );
 
 localparam logic [1:0] M_PTR = 2'd1, M_LOAD = 2'd2, M_STORE = 2'd3;
 localparam logic [1:0] W_NONE = 2'd0, W_RULE = 2'd1, W_TX = 2'd2, W_HOST = 2'd3;
+localparam logic [2:0] L_TX = 3'd1, L_TX_CRC = 3'd2, L_ABORT = 3'd3, L_RX = 3'd4;
 
 // ------------------------------------------------------------- state
 logic [10:0] rptr, tptr, waddr, hwaddr;
@@ -59,6 +68,19 @@ logic [11:0] tleft;
 logic        bvalid, blast, tlast_q, treq, wpend, hwpend, hrreq;
 logic [7:0]  bhead, wbyte, hwbyte;
 logic [1:0]  rd_who;           // whose read returns this cycle
+
+// slots: a rule's 'lane tx from S' / 'lane rx into S' ('ptr = S' and the lane
+// op in one rule). tsel / rsel: the current frame uses a slot; rbase: where RX
+// writes (FBUF_RX[10:0] or the slot); go_pend: a slot TX waits for its first byte.
+logic        tsel, rsel, go_pend;
+logic [10:0] rbase;
+logic        slot, is_tx, is_rx;
+assign slot   = exec & (mem_op == M_PTR);
+assign is_tx  = exec & ((lane_op == L_TX) | (lane_op == L_TX_CRC));
+assign is_rx  = exec & (lane_op == L_RX);
+assign tx_buf = tx_cfg[31] | tsel;
+assign rx_buf = rx_cfg[31] | rsel;
+assign go     = go_pend & bvalid & ~(exec & (lane_op != 3'd0));
 
 // ------------------------------------------------------- the one port
 logic        m_ren, m_wen;
@@ -99,6 +121,7 @@ always_ff @(posedge clk) begin
 		wpend <= 1'b0; hwpend <= 1'b0; hrreq <= 1'b0; bhead <= 8'd0; wbyte <= 8'd0;
 		hwbyte <= 8'd0; hdata <= 8'd0; rd_who <= W_NONE; tx_cfg <= 32'd0;
 		rx_cfg <= 32'd0; rx_cnt <= 12'd0;
+		tsel <= 1'b0; rsel <= 1'b0; go_pend <= 1'b0; go_crc <= 1'b0; rbase <= 11'd0;
 	end else begin
 		// a read granted last cycle returns now
 		rd_who <= W_NONE;
@@ -106,7 +129,7 @@ always_ff @(posedge clk) begin
 		if (rd_who == W_HOST) hdata <= m_dout;
 
 		// rule
-		if (exec && mem_op == M_PTR) rptr <= cval;
+		if (exec && mem_op == M_PTR) rptr <= cval[10:0];
 		if (g_rule) begin
 			rptr <= rptr + 11'd1;
 			if (mem_op == M_LOAD) rd_who <= W_RULE;
@@ -114,10 +137,10 @@ always_ff @(posedge clk) begin
 
 		// lane RX -> buffer, through the holding register
 		if (g_w) wpend <= 1'b0;
-		if (b_push && rx_cfg[31] && rx_cnt != 12'd2048) begin
+		if (b_push && rx_buf && rx_cnt != 12'd2048) begin
 			wpend  <= 1'b1;
 			wbyte  <= b_byte;
-			waddr  <= rx_cfg[10:0] + rx_cnt[10:0];
+			waddr  <= rbase + rx_cnt[10:0];
 			rx_cnt <= rx_cnt + 12'd1;
 		end
 
@@ -142,18 +165,44 @@ always_ff @(posedge clk) begin
 			hwpend <= 1'b1; hwbyte <= wdata[7:0]; hwaddr <= hptr; hptr <= hptr + 11'd1;
 		end
 		if (rd_data) begin hptr <= hptr + 11'd1; hrreq <= 1'b1; end
+		// lane ops of the executing rule: with 'ptr' in the same rule, a slot
+		if (go || (exec && lane_op == L_ABORT)) go_pend <= 1'b0;
+		if (is_tx && !slot) tsel <= 1'b0;
+		if (is_rx && !slot) rsel <= 1'b0;
+		if (is_tx && slot) begin
+			tptr    <= cval[10:0];
+			tleft   <= {7'd0, cval[15:11]};
+			bvalid  <= 1'b0;
+			treq    <= (cval[15:11] != 5'd0);
+			tsel    <= 1'b1;
+			go_pend <= (cval[15:11] != 5'd0);
+			go_crc  <= (lane_op == L_TX_CRC);
+			if (g_t) rd_who <= W_NONE;       // a prefetch of the old frame: dropped
+		end
+		if (is_rx && slot) begin
+			rbase  <= cval[10:0];
+			rx_cnt <= 12'd0;
+			wpend  <= 1'b0;
+			rsel   <= 1'b1;
+		end
 		if (wr_tx) begin
-			tx_cfg <= wdata;
-			tptr   <= wdata[10:0];
-			tleft  <= wdata[22:11];
-			bvalid <= 1'b0;
-			treq   <= (wdata[22:11] != 12'd0);
+			tx_cfg  <= wdata;
+			tptr    <= wdata[10:0];
+			tleft   <= wdata[22:11];
+			bvalid  <= 1'b0;
+			treq    <= (wdata[22:11] != 12'd0);
+			tsel    <= 1'b0;
+			go_pend <= 1'b0;
+			if (g_t) rd_who <= W_NONE;
 		end
 		if (wr_rx) begin
 			rx_cfg <= wdata;
 			rx_cnt <= 12'd0;
 			wpend  <= 1'b0;
+			rsel   <= 1'b0;
+			rbase  <= wdata[10:0];
 		end
+		if (init) go_pend <= 1'b0;
 	end
 end
 

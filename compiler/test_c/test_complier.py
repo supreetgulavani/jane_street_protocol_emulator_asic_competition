@@ -245,6 +245,31 @@ def test_lane_line_and_ops():
     bad("state S:\n  on a rise: lane tx\n", r"no 'lane' line")
 
 
+
+def test_lane_slots():
+    """'lane tx from S' / 'lane rx into S': the lane op and 'ptr = S' in one
+    rule; a slot constant is {len[4:0], addr[10:0]}."""
+    hdr = ("clock 60MHz\npin td = uio[2] idle 0\n"
+           "lane code manchester rate 10MHz tx td rx td\n"
+           "const ACK = slot 0x700 len 2\nconst RXS = slot 0x400\n")
+    img = compile_text(hdr + "state S:\n  on host_go: lane tx_crc from ACK -> T\n"
+                       "state T:\n  on lane done: lane rx into RXS -> S\n")
+    f0, f4 = I.unpack(img.words[0]), I.unpack(img.words[4])
+    assert (f0["lane_op"], f0["mem_op"]) == (I.L_TX_CRC, I.M_PTR)
+    assert img.consts[f0["const_idx"]] == (2 << 11) | 0x700
+    assert (f4["lane_op"], f4["mem_op"]) == (I.L_RX, I.M_PTR)
+    assert img.consts[f4["const_idx"]] == 0x400
+    bad("state S:\n  on host_go: lane tx from RXS\n", r"length 0", header=hdr)
+    bad("state S:\n  on host_go: lane tx from ACK; ptr = RXS\n",
+        r"only one frame buffer operation", header=hdr)
+    bad("state S:\n  on host_go: lane tx from ACK; load_mem\n",
+        r"only one frame buffer operation", header=hdr)
+    bad("const X = slot 0x800 len 1\nstate S:\n  on host_go: nop\n",
+        r"slot address", header=hdr)
+    bad("const X = slot 0x10 len 32\nstate S:\n  on host_go: nop\n",
+        r"slot length", header=hdr)
+
+
 def test_frame_buffer_ops():
     img = compile_text(HDR + "const BASE = 512\n"
                        "state S:\n  on a rise: ptr = BASE -> T\n"

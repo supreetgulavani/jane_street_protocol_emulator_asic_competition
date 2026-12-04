@@ -42,9 +42,11 @@ module reflex_rules (
 
 );
 
-logic [63:0] cache[0:3];
-logic [3:0]  hit;
-logic [32:0] ev[0:3];
+// Packed, not unpacked arrays: all four entries are read every cycle, so
+// they are registers, not a memory (Yosys warned it had to convert them).
+logic [3:0][63:0] cache;
+logic [3:0]       hit;
+logic [3:0][32:0] ev;
 
 // Truth of every trigger source; one vector per event type
 /* 0 = never
@@ -155,12 +157,19 @@ else if (hit[1]) fire_idx = 2'd1;
 else if (hit[2]) fire_idx = 2'd2;
 end
 
+// the winning rule's word (a whole element first: Icarus cannot part-select
+// a packed array element picked by a variable index)
+logic [63:0] win;
+assign win = cache[fire_idx];
+logic _unused_win;
+assign _unused_win = &{1'b0, win[14:0]};   // the trigger fields, not executed
+
 always_ff @(posedge clk) begin
 if (!rst_n) begin
 	act  <= 49'd0;
 	snap <= 13'd0;
 end else if (fire) begin
-	act  <= cache[fire_idx][63:15];
+	act  <= win[63:15];
 	snap <= pin_sync;
 end
 end

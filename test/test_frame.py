@@ -100,3 +100,60 @@ async def fbuf_ethernet_minimum_frame(dut):
     got = await b.fbuf_read(1024, n)
     fcs = zlib.crc32(bytes(frame))
     assert got == frame + list(fcs.to_bytes(4, "little")), "frame or FCS differ"
+
+
+SLOTS = """
+clock 60MHz
+pin td = uio[2] idle 0
+lane code manchester rate 10MHz order lsb tx td rx td crc 32 poly 0xEDB88320 init 0xFFFFFFFF residue 0xDEBB20E3 reflect invert sync 0xD5 skip 3 0 end hold
+match 0xC3
+const PKT = slot 0x100 len 6
+const ACK = slot 0x700 len 4
+const NAK = slot 0x710 len 4
+const RXS = slot 0x400
+const R2  = slot 0x500
+state IDLE:
+  on host_go: lane rx into RXS -> GO
+state GO:
+  on always: lane tx_crc from PKT -> RX
+state RX:
+  on lane end: ptr = RXS -> PID
+state PID:
+  on always: load_mem -> ARM
+state ARM:
+  on always: lane rx into R2 -> CHK
+state CHK:
+  on always if match: lane tx from ACK -> DONE
+  on always: lane tx from NAK -> DONE
+state DONE:
+  on lane end: event -> IDLE
+"""
+
+
+@cocotb.test()
+async def fbuf_rule_chosen_slots(dut):
+    """Rules pick the frame-buffer slot for each packet, with no host in the
+    loop: a packet is sent from one slot and received into another; its first
+    byte (the PID) is read back with load_mem, and the answer comes from the
+    ACK slot or the NAK slot depending on it. The host only stages the slots;
+    FBUF_TX / FBUF_RX are never written. This is what a USB device needs to
+    answer inside the bus turnaround time."""
+    b = Bench(dut)
+    await b.start()
+    pre = [0x55, 0x55, 0xD5]
+    await b.fbuf_write(0x700, pre + [0xD2])          # ACK
+    await b.fbuf_write(0x710, pre + [0x5A])          # NAK
+    await b.load(compile_text(SLOTS))
+    for pid, answer in ((0xC3, 0xD2), (0x4B, 0x5A)):
+        await b.fbuf_write(0x100, pre + [pid, 0x11, 0x22])
+        await b.clear_flags()
+        await b.go()
+        await b.wait_evt(timeout=20000)
+        assert b.error == 0 and await b.errors() == 0
+        got = await b.fbuf_read(0x400, 7)
+        fcs = zlib.crc32(bytes([pid, 0x11, 0x22]))
+        assert got == [pid, 0x11, 0x22] + list(fcs.to_bytes(4, "little")), \
+            f"packet received into the RX slot: {got}"
+        assert await b.csr_read(I.CSR_FBUF_RXCNT) == 1, "the answer is one byte after the SFD"
+        assert await b.fbuf_read(0x500, 1) == [answer], f"PID {pid:#04x}: wrong answer slot"
+    assert await b.csr_read(I.CSR_FBUF_TX) == 0 and await b.csr_read(I.CSR_FBUF_RX) == 0

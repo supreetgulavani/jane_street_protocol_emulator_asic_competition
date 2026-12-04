@@ -88,6 +88,21 @@ The 6 rule bits freed by the re-encoding (57:52) become:
 | 56:55 | `mem_op` | **built:** 0 none, 1 `ptr = <const>`, 2 `load_mem` (sr ← mem[ptr++], visible from the next cycle; no other data op in that rule), 3 `store_mem` (mem[ptr++] ← sr after this rule's data op) |
 | 57 | `rsvd` | planned: link register call (item 10) |
 
+**Slots chosen by the rule.** `lane tx from S`, `lane tx_crc from S` and
+`lane rx into S` are the lane op and `ptr = S` in one rule (no new encoding).
+The constant is a slot, `{len[4:0], addr[10:0]}`, written
+`const S = slot 0x700 len 2`. TX sends `len` bytes from `addr` in the frame
+buffer, whatever FBUF_TX says; the lane starts once the first byte is fetched:
+3 cycles later than a plain `lane tx` (request, read, byte valid), the same
+each time unless a rule access or an RX write takes the port in between. RX
+writes from `addr` with FBUF_RXCNT cleared, and the rule pointer is left on
+`addr`, so `load_mem` then reads the first byte received (a PID). A plain
+`lane tx` / `lane rx`, or a host write of FBUF_TX / FBUF_RX, goes back to
+the FIFO or the host's FBUF setting. The host stages packets in slots
+(ACK, NAK, DATA) and can rewrite a slot constant at run time when a DATA
+packet changes length; the rules pick the answer within the bus turnaround
+without the host (`test_frame.fbuf_rule_chosen_slots`).
+
 TX takes bytes from the TX FIFO until it has sent the byte tagged `last`,
 then appends the CRC (with `lane tx_crc`) and the end pattern. A TX FIFO that
 runs dry mid-frame stops the lane with an error event. While the lane uses a
@@ -141,11 +156,12 @@ simulator in a zero-time loop.
   **Link pulses** (100 ns every 16 ms) are plain rules and timers.
   **RX:** a rule starts RX on carrier; the lane hunts for the SFD, fills the
   buffer, checks the FCS; the rule raises EVT for the host.
-- **USB low-speed device:** RX is always armed; on end of packet the rules
-  look at the PID (via the RX FIFO head into `sr` and `match`) and answer
-  within the turnaround window from a packet the host pre-staged in the
-  buffer (a DATA packet), or with a fixed handshake (ACK / NAK), all without
-  the host in the loop. The host handles enumeration at its own pace,
+- **USB low-speed device:** each packet is received into a slot
+  (`lane rx into`); on end of packet the rules read the PID with `load_mem`,
+  decode it with `match`, and answer within the turnaround window from a slot
+  the host pre-staged (`lane tx from` ACK, NAK or a DATA packet), all without
+  the host in the loop. With REFLEX plugged straight into a host port it is
+  the only device on its bus, so no address filtering is needed. The host handles enumeration at its own pace,
   because the USB host retries on NAK.
 - **CAN:** NRZ, open drain, CRC15, stuffing after 5 equal bits; arbitration
   by comparing the pin with the bit just sent (a rule with a qualifier).

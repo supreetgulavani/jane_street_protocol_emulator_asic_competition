@@ -58,7 +58,7 @@ def main():
         total_c += c
         total_f += flops
         print(f"{name:<34} {c:6d}  {flops:6d}")
-    print(f"{'total (plus one 256x64 SRAM macro)':<34} {total_c:6d}  {total_f:6d}")
+    print(f"{'total (plus two 256x64 SRAM macros)':<34} {total_c:6d}  {total_f:6d}")
     if lib:
         out = yosys(read + f"synth -top {TOP} -flatten; dfflibmap -liberty {lib}; "
                     f"abc -liberty {lib} -script +strash;map;topo;stime,-p; "
@@ -71,11 +71,11 @@ def main():
             print(f"  cells              {cells[-1]}")
         if area:
             print(f"  cell area          {float(area.group(1)):.0f} um^2 "
-                  "(8x4 tiles is about 1 000 000 um^2; the SRAM macro adds 93 180)")
+                  "(8x4 tiles is about 1 000 000 um^2; each SRAM macro adds 93 180)")
         if delay:
             worst = max(float(d) for d in delay)
             print(f"  longest path       {worst / 1000:.2f} ns by ABC, no wires "
-                  "(clock period 20 ns)")
+                  "(clock period 16.667 ns)")
 
 
 if __name__ == "__main__":

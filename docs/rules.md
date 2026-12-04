@@ -22,7 +22,7 @@ that never fires, so unprogrammed slots are harmless.
 | 45:42 | `const_idx` | constant table index used by this rule |
 | 51:46 | `next` | next state; when the branch condition holds, `next \| 1` instead |
 | 54:52 | `lane_op` | serial lane operation (`docs/lane.md`) |
-| 56:55 | `mem_op` | frame buffer: 1 ptr ← constant, 2 load_mem, 3 store_mem (`docs/lane.md`) |
+| 56:55 | `mem_op` | frame buffer: 1 ptr ← constant, 2 load_mem, 3 store_mem (`docs/lane.md`); 1 with a lane TX or RX op: the lane uses the slot the constant names |
 | 57 | `rsvd` | reserved, zero (link register, planned) |
 | 59:58 | `alt_cond` | 0 never, 1 counter is zero after this rule, 2 sampled bit is 1, 3 match after this rule |
 | 60 | `f_event` | set EVT |

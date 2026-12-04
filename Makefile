@@ -54,8 +54,8 @@ regress: lint compiler sim formal
 
 # Local harden, for when GitHub Actions is too slow. See docs/hardening.md.
 harden:
-	./tt/tt_tool.py --create-user-config --ihp
-	./tt/tt_tool.py --harden --ihp
+	./tt/tt_tool.py --create-user-config --pdk ihp-sg13cmos5l
+	./tt/tt_tool.py --harden --pdk ihp-sg13cmos5l
 
 clean:
 	$(MAKE) -C test clean

@@ -70,7 +70,7 @@ logic        overrun;
 // timers
 logic [15:0] now, meas;
 logic [7:0]  cval_lo;
-logic [10:0] cval11;
+logic [15:0] cval16;
 
 // frame buffer
 logic        fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx;
@@ -83,6 +83,8 @@ logic [8:0]  b_head;
 // the lane's view of its byte source and sink: TX FIFO or frame buffer
 logic        ln_tx_empty, ln_tx_pop, ln_rx_push;
 logic [8:0]  ln_tx_head;
+logic        fb_tx_buf, fb_rx_buf, fb_go, fb_go_crc, slot_tx, ln_exec;
+logic [2:0]  ln_op;
 logic [7:0]  ln_rx_byte;
 logic [1:0]  tmr_evt, tmr_clr;
 logic        run_a, run_b, tmr_late;
@@ -332,8 +334,8 @@ reflex_lane u_lane (
 	.crc_init (crc_init),
 	.residue  (crc_residue),
 	.sync     (lane_sync),
-	.exec     (exec),
-	.op       (a_lane_op),
+	.exec     (ln_exec),
+	.op       (ln_op),
 	.tx_empty (ln_tx_empty),
 	.tx_head  (ln_tx_head),
 	.tx_pop   (ln_tx_pop),
@@ -383,7 +385,7 @@ reflex_timer u_timer (
 	.const_wdata(const_wdata),
 	.const_rdata(const_rdata),
 	.cval_lo    (cval_lo),
-	.cval11     (cval11),
+	.cval16     (cval16),
 	.tmr_evt    (tmr_evt),
 	.tmr_clr    (tmr_clr),
 	.run_a      (run_a),
@@ -444,14 +446,21 @@ logic _unused;
 assign _unused = &{1'b0, fire_idx, a_rsvd};
 
 // The lane transmits from the TX FIFO, or from the frame buffer when
-// FBUF_TX[31] is set; it receives into the RX FIFO, or into the frame buffer
-// when FBUF_RX[31] is set.
-assign ln_tx_empty = fb_tx_cfg[31] ? b_empty : tx_empty;
-assign ln_tx_head  = fb_tx_cfg[31] ? b_head  : tx_head;
-assign b_pop       = fb_tx_cfg[31] & ln_tx_pop;
-assign lane_pop    = ~fb_tx_cfg[31] & ln_tx_pop;
-assign b_push      = fb_rx_cfg[31] & ln_rx_push;
-assign lane_push   = ~fb_rx_cfg[31] & ln_rx_push;
+// FBUF_TX[31] is set or a rule chose a slot ('lane tx from'); it receives into
+// the RX FIFO, or into the frame buffer when FBUF_RX[31] is set or a rule chose
+// a slot ('lane rx into').
+// A slot TX ('lane tx' and 'ptr' in one rule) does not start the lane at once:
+// the frame buffer first fetches the slot's first byte and then raises fb_go,
+// which starts the lane with the rule's TX op (fb_go_crc: with the CRC).
+assign slot_tx = exec & (a_mem_op == 2'd1) & ((a_lane_op == 3'd1) | (a_lane_op == 3'd2));
+assign ln_exec = (exec & ~slot_tx) | fb_go;
+assign ln_op   = fb_go ? (fb_go_crc ? 3'd2 : 3'd1) : a_lane_op;
+assign ln_tx_empty = fb_tx_buf ? b_empty : tx_empty;
+assign ln_tx_head  = fb_tx_buf ? b_head  : tx_head;
+assign b_pop       = fb_tx_buf & ln_tx_pop;
+assign lane_pop    = ~fb_tx_buf & ln_tx_pop;
+assign b_push      = fb_rx_buf & ln_rx_push;
+assign lane_push   = ~fb_rx_buf & ln_rx_push;
 assign lane_byte   = ln_rx_byte;
 
 reflex_frame u_frame (
@@ -468,9 +477,15 @@ reflex_frame u_frame (
 	.tx_cfg  (fb_tx_cfg),
 	.rx_cfg  (fb_rx_cfg),
 	.rx_cnt  (fb_rx_cnt),
+	.init    (init),
 	.exec    (exec),
 	.mem_op  (a_mem_op),
-	.cval    (cval11),
+	.lane_op (a_lane_op),
+	.cval    (cval16),
+	.tx_buf  (fb_tx_buf),
+	.rx_buf  (fb_rx_buf),
+	.go      (fb_go),
+	.go_crc  (fb_go_crc),
 	.sr_n    (sr_next),
 	.sr_load (mem_load),
 	.sr_data (mem_data),

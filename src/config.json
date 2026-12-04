@@ -117,6 +117,13 @@
   "//": "Metal4 obstruction show up as illegal overlaps (there is no metal there in the GDS).",
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
 
+  "//": "Repair slew and capacitance again after global routing, with the routed wire lengths.",
+  "//": "Without it (the default), each frame-buffer mask byte and data bit, which drives 8 SRAM pins",
+  "//": "across the macro's 784 um, reached 1.4 ns of slew against the macro's 0.595 ns limit",
+  "//": "(68 SRAM pins, 3 Dec 60 MHz harden): the post-placement repair could not see the detour",
+  "//": "the router takes around the blocked macros.",
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
