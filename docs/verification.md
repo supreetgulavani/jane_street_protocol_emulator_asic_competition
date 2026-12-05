@@ -36,6 +36,8 @@ here from the specifications.
 | I2C controller | write, read, ACK check, NACK → ERROR + STOP, clock stretching, arbitration loss | 99 kHz and 382 kHz; every UM10204 minimum met (table below) |
 | I2C target | START/STOP detect, address match, ACK, write, read, repeated START, other address ignored | bus timing met at 100 and 400 kHz |
 | 1-Wire | reset/presence, no-presence → ERROR, write and read slots (Read ROM) | 27 one-slots, 4 zero-slots, 1 reset, all legal; slots 70.1 to 80.3 µs |
+| JTAG probe | TAP reset from any state, IDCODE, IR scan (capture value checked), 32-bit DR write and read-back, BYPASS, a host slow between bytes (TCK stops low in Shift-DR) | TCK 1 MHz; TMS/TDI set ≥ 200 ns before every rising edge, never changed while TCK is high; the TAP walks Select, Capture, Shift, Exit1, Update, Idle |
+| SWD probe | JTAG-to-SWD switch and line resets, DPIDR read, CTRL/STAT write and read-back, back-to-back transfers, WAIT (no data phase, write bytes dropped, retry) | SWCLK 1 MHz; never drives SWDIO while the target does (checked at every edge); read parity and ACK from the target model |
 | PULSEWIRE (invented) | request/reply at 5, 8.3 and 40 µs bit periods the program was never told | turnaround 2P + 70..110 ns; reply period P to within one clock cycle |
 
 I2C controller minimums seen on the bus, ns (limit in brackets):

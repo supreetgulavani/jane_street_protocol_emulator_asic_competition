@@ -1,0 +1,83 @@
+# JTAG probe (IEEE 1149.1 controller): REFLEX drives TCK, TMS and TDI to a
+# target's TAP and reads TDO back. The host does scans, not bit-banging:
+#
+#   host go          TAP reset: TMS high for 7 clocks, then low: the TAP ends
+#                    in Run-Test/Idle with IDCODE (or BYPASS) selected. EVT.
+#   header 0x01, then data bytes, the final one tagged last:
+#                    IR scan: Run-Test/Idle -> Shift-IR, the bytes shifted LSB
+#                    first, TMS high on the final bit, -> Update-IR -> Run-Test/Idle
+#   any other header, then data bytes: the same as a DR scan
+#
+# Every byte shifted out of TDO lands in the RX FIFO, the final one tagged
+# last; EVT at the end of each scan. Scans are whole bytes: a shorter register
+# keeps the last bits shifted in, so put the value in the high bits (a 4-bit
+# IR: the instruction in bits 7:4) and read the captured value in the low bits.
+#
+# TCK idles low; TDI and TMS change on its falling edge, TDO is sampled on
+# its rising edge, like the TAP itself. 1 MHz as written (HALF); the host can
+# stall between bytes, with TCK low, which JTAG allows.
+
+clock 60MHz
+bitorder lsb
+const HALF    = 1MHz / 2
+# TMS walks, 8 clocks each (first bit = bit 0); the padding clocks keep the
+# TAP where it is (Test-Logic-Reset with TMS high, Run-Test/Idle with it low)
+const T_RESET = 0x7F     # 1 x7, 0: any state -> Test-Logic-Reset -> Run-Test/Idle
+const T_IR    = 0x30     # 0 0 0 0 1 1 0 0: Run-Test/Idle -> Select-DR -> Select-IR -> Capture-IR -> Shift-IR
+const T_DR    = 0x20     # 0 0 0 0 0 1 0 0: Run-Test/Idle -> Select-DR -> Capture-DR -> Shift-DR
+const T_EXIT  = 0x01     # 1 0 0 0 0 0 0 0: Exit1 -> Update -> Run-Test/Idle
+match 0x01 mask 0xFF     # the header that asks for an IR scan
+
+pin tck = out[0] idle 0
+pin tms = out[1] idle 1
+pin tdi = out[2] idle 1
+pin tdo = in[0]
+
+state IDLE:
+  on host_go: load T_RESET; cnt = 8; drive tms next; call WALK -> RESET_DONE
+  on tx_ready: load_tx -> HEADER
+state RESET_DONE:
+  on always: event -> IDLE
+state HEADER:
+  on match: load T_IR; cnt = 8; drive tms next -> ENTER
+  on nomatch: load T_DR; cnt = 8; drive tms next -> ENTER
+state ENTER:
+  on always: call WALK -> FIRST
+
+# Shift-IR or Shift-DR, TCK low. Bits 1..7 of each byte here, TMS low.
+state FIRST:
+  on tx_ready: load_tx; cnt = 8; drive tdi next -> COUNT7
+state COUNT7:                   # 7 bits before bit 8 (cnt = 7 would take the constant)
+  on always: cnt--; timer A = HALF -> RISE
+state RISE:
+  on timer A: toggle tck; shift tdo; timer A = HALF -> FALL
+state FALL:
+  on timer A: toggle tck; drive tdi data; cnt--; timer A = HALF -> RISE | cnt==0 -> BIT8
+
+# Bit 8 is on TDI and TCK is low: TMS goes high first if the byte is the last.
+state BIT8:
+  on tx_last: drive tms 1 -> RISE_LAST
+  on tx_more: -> RISE8
+state RISE8:
+  on timer A: toggle tck; shift tdo; timer A = HALF -> NEXT
+state NEXT:
+  on tx_ready if timer A elapsed: toggle tck; xchg; cnt = 8; drive tdi next -> COUNT7
+state RISE_LAST:
+  on timer A: toggle tck; shift tdo; timer A = HALF -> EXIT1
+state EXIT1:
+  on timer A: toggle tck; store_rx_last -> UPDATE
+state UPDATE:
+  on always: load T_EXIT; cnt = 8; drive tms next; call WALK -> DONE
+state DONE:
+  on always: drive tdi 1; event -> IDLE
+
+# Subroutine: clock the 8 bits of the shift register out on TMS, LSB first
+# (the first is already on TMS, TCK low). Ends with TCK low.
+state WALK:
+  on always: timer A = HALF -> W_RISE
+state W_RISE:
+  on timer A: toggle tck; shift 0; cnt--; timer A = HALF -> W_FALL | cnt==0 -> W_LAST
+state W_FALL:
+  on timer A: toggle tck; drive tms data; timer A = HALF -> W_RISE
+state W_LAST:
+  on timer A: toggle tck -> return

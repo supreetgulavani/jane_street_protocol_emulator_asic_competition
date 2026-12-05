@@ -20,8 +20,9 @@ A protocol is a rule program, written in a small language with real units
 (`115200 baud`, `4.7us`) and compiled to 64-bit rule words. Because the
 hardware's reaction time is fixed, the compiler can check the protocol's
 timing requirements before anything is loaded. UART (with auto-baud), SPI
-controller and target in all four modes, I2C controller and target, 1-Wire
-and a made-up pulse-width protocol are all just programs for the same chip.
+controller and target in all four modes, I2C controller and target, 1-Wire,
+JTAG and SWD debug probes and a made-up pulse-width protocol are all just
+programs for the same chip.
 
 Up to 64 states × 4 rules live in an SRAM macro. Two 16-bit timers, an
 interval capture unit, an 8-bit shift register with counter and address

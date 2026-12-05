@@ -1,0 +1,135 @@
+# SWD probe (Arm Serial Wire Debug host, ADIv5): REFLEX drives SWCLK and
+# SWDIO, and turns SWDIO around for the target's ACK and read data. The host
+# sends whole transfers; parity is the host's (one XOR per transfer).
+#
+#   raw:      a message whose first byte is not a request (bit 0 start = 1,
+#             bit 6 stop = 0, bit 7 park = 1) is clocked out as it is, LSB
+#             first, REFLEX driving: line reset (0xFF x7 = 56 ones), the
+#             JTAG-to-SWD switch (0x9E 0xE7), idle cycles (0x00). EVT.
+#   read:     the request byte alone (tagged last). RX: the ACK byte
+#             (ACK in bits 7:5, OK = 1, WAIT = 2, FAULT = 4), then on OK the
+#             4 data bytes, LSB first, and a byte with the parity in bit 7.
+#   write:    the request byte, the 4 data bytes, a byte with the parity in
+#             bit 0 (tagged last). RX: the ACK byte.
+#
+# On WAIT or FAULT the data phase is skipped (the target expects none) and
+# the write bytes are dropped; the host reads the ACK and tries again. Every
+# transfer ends with the turnaround done and SWDIO driven low (idle); a
+# write takes effect after idle clocks: send a raw 0x00 after the last one.
+#
+# SWDIO changes while SWCLK is low; the target samples it on the rising
+# edge, and drives its own bits after the rising edge, read just before the
+# next. 1 MHz as written.
+
+clock 60MHz
+bitorder lsb
+const HALF = 1MHz / 2
+const TWO  = 2
+const ONE  = 1
+match 0x81 mask 0xC1             # a request: start 1, stop 0, park 1
+
+pin swclk = out[0] idle 0
+pin swdio = uio[0] push-pull idle z
+
+state IDLE:
+  on tx_ready: load_tx -> CLASS
+state CLASS:
+  on match: cnt = 8; drive swdio next -> REQ_GO
+  on nomatch: cnt = 8; drive swdio next -> RAW_GO
+
+# raw bytes, until the one tagged last
+state RAW_GO:
+  on always: call OUT -> RAW
+state RAW:
+  on tx_last: event -> IDLE
+  on tx_ready: load_tx; cnt = 8; drive swdio next -> RAW_GO
+
+# request, turnaround, ACK
+state REQ_GO:
+  on always: call OUT -> REQ_SENT
+state REQ_SENT:
+  on always: release swdio; timer A = HALF -> TRN_RISE
+state TRN_RISE:
+  on timer A: toggle swclk; timer A = HALF -> TRN_FALL
+state TRN_FALL:
+  on timer A: toggle swclk; timer A = HALF -> ACK0
+state ACK0:                      # the first ACK bit is 1 only for OK
+  on timer A: toggle swclk; shift swdio; timer A = HALF -> NAK_FALL | sample==1 -> OK_FALL
+state OK_FALL:
+  on timer A: toggle swclk -> OK_ACK12
+state OK_ACK12:
+  on always: cnt = TWO; call IN -> OK_ACKED
+state OK_ACKED:
+  on tx_last: -> RD0             # the request came alone: a read
+  on tx_more: store_rx_last; timer A = HALF -> WR_TRN_RISE
+state NAK_FALL:
+  on timer A: toggle swclk -> NAK_ACK12
+state NAK_ACK12:
+  on always: cnt = TWO; call IN -> NAKED
+state NAKED:
+  on tx_last: store_rx_last -> TRN_END
+  on tx_more: store_rx_last -> DROP
+state DROP:                      # the write's data bytes: not sent
+  on tx_ready: load_tx -> DROP_ONE
+state DROP_ONE:
+  on tx_last: -> TRN_END
+  on tx_more: -> DROP
+
+# read: 32 data bits and parity from the target, then the turnaround
+state RD0:
+  on always: store_rx; cnt = 8; call IN -> RD1
+state RD1:
+  on always: store_rx; cnt = 8; call IN -> RD2
+state RD2:
+  on always: store_rx; cnt = 8; call IN -> RD3
+state RD3:
+  on always: store_rx; cnt = 8; call IN -> RD4
+state RD4:
+  on always: store_rx; cnt = ONE; call IN -> RD_PARITY
+state RD_PARITY:
+  on always: store_rx_last -> TRN_END
+state TRN_END:
+  on always: timer A = HALF -> TE_RISE
+state TE_RISE:
+  on timer A: toggle swclk; timer A = HALF -> TE_FALL
+state TE_FALL:
+  on timer A: toggle swclk; drive swdio 0; event -> IDLE
+
+# write: the turnaround, then the host's bytes until the one tagged last,
+# of which only bit 0 (the parity) is sent
+state WR_TRN_RISE:
+  on timer A: toggle swclk; timer A = HALF -> WR_TRN_FALL
+state WR_TRN_FALL:
+  on timer A: toggle swclk -> WR_BYTE
+state WR_BYTE:
+  on tx_ready: load_tx -> WR_CLASS
+state WR_CLASS:
+  on tx_more: cnt = 8; drive swdio next -> WR_GO
+  on tx_last: cnt = ONE; drive swdio next -> WR_PARITY_GO
+state WR_GO:
+  on always: call OUT -> WR_BYTE
+state WR_PARITY_GO:
+  on always: call OUT -> WR_DONE
+state WR_DONE:
+  on always: drive swdio 0; event -> IDLE
+
+# Subroutines. OUT: cnt bits of the shift register on SWDIO, LSB first (the
+# first already driven, SWCLK low). IN: cnt bits read from SWDIO (released),
+# each just before a rising edge, into the shift register. Both end with
+# SWCLK just gone low.
+state OUT:
+  on always: timer A = HALF -> O_RISE
+state O_RISE:
+  on timer A: toggle swclk; shift 0; cnt--; timer A = HALF -> O_FALL | cnt==0 -> O_END
+state O_FALL:
+  on timer A: toggle swclk; drive swdio data; timer A = HALF -> O_RISE
+state O_END:
+  on timer A: toggle swclk -> return
+state IN:
+  on always: timer A = HALF -> I_RISE
+state I_RISE:
+  on timer A: toggle swclk; shift swdio; cnt--; timer A = HALF -> I_FALL | cnt==0 -> I_END
+state I_FALL:
+  on timer A: toggle swclk; timer A = HALF -> I_RISE
+state I_END:
+  on timer A: toggle swclk -> return
