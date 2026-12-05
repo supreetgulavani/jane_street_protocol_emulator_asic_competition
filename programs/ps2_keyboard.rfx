@@ -1,0 +1,126 @@
+# PS/2 keyboard (the device side): REFLEX drives the clock, sends the host's
+# bytes as scancodes, and receives the host's commands (reset 0xFF, set LEDs
+# 0xED, ...). CLK and DATA are open drain with pull-ups, as on the connector.
+#
+#   send:     push bytes into the TX FIFO, one frame each: start 0, 8 data
+#             bits LSB first, odd parity, stop 1. The bus must have been idle
+#             (both lines high) for 50 us first: while the host inhibits (CLK
+#             held low) the byte waits in the FIFO. EVT after each byte.
+#             A host that pulls CLK low during a frame aborts it: the lines
+#             are released, ERROR and EVT, and the byte is lost (the host
+#             sends 0xFE, resend, and the host program pushes it again).
+#   receive:  the host's request to send (CLK released, DATA low) is
+#             answered with 11 clocks (the start bit is already on DATA:
+#             8 data bits, parity, stop, ACK); the byte goes to the RX FIFO, REFLEX
+#             acknowledges (DATA low for a 12th clock) and raises EVT. A
+#             wrong parity bit also sets ERROR (the byte is still stored and
+#             acknowledged; the host program answers 0xFE).
+#
+# Parity is computed by the program: the bit loops come in two copies, E
+# (an even number of ones so far) and O, and each data bit that is 1 moves
+# to the other copy. Odd parity: the parity bit is 1 after E, 0 after O.
+#
+# Clock 12.5 kHz (80 us): 40 us low, 40 us high. Device to host, DATA
+# changes 20 us after CLK rises (the host samples on the falling edge);
+# host to device, it is read 20 us after CLK rises (the host changes it
+# while CLK is low).
+
+clock 60MHz
+bitorder lsb
+const Q     = 20us
+const HALF  = 40us
+const QUIET = 50us
+
+pin clk = uio[0] open-drain idle z
+pin dat = uio[1] open-drain idle z
+
+state IDLE:
+  on dat low if clk high: cnt = 8; timer A = Q -> RF_E        # request to send
+  on tx_ready: timer A = QUIET -> QUIET
+state QUIET:                     # 50 us of an idle bus before a frame
+  on clk low: -> IDLE            # inhibited: wait for the host to release
+  on dat low: -> IDLE            # a request to send wins
+  on timer A: load_tx; cnt = 8; drive dat 0; timer A = Q -> S_FALL
+
+# ---- device to host: start bit, 8 data bits, parity, stop
+state S_FALL:
+  on timer A: toggle clk; timer A = HALF -> S_RISE
+state S_RISE:
+  on timer A: toggle clk; timer A = Q -> E_SET
+state E_SET:
+  on timer A if clk low: release dat; error; event -> IDLE      # host inhibit
+  on timer A: drive dat data; shift data; cnt--; timer A = Q -> EF | sample==1 -> OF
+state E_PAR:
+  on timer A if clk low: release dat; error; event -> IDLE
+  on timer A: release dat; timer A = Q -> P_FALL
+state O_SET:
+  on timer A if clk low: release dat; error; event -> IDLE
+  on timer A: drive dat data; shift data; cnt--; timer A = Q -> OF2 | sample==1 -> EF2
+state O_PAR:
+  on timer A if clk low: release dat; error; event -> IDLE
+  on timer A: drive dat 0; timer A = Q -> P_FALL
+state EF:
+  on timer A: toggle clk; timer A = HALF -> E_RISE
+state OF:
+  on timer A: toggle clk; timer A = HALF -> O_RISE
+state OF2:
+  on timer A: toggle clk; timer A = HALF -> O_RISE
+state EF2:
+  on timer A: toggle clk; timer A = HALF -> E_RISE
+state E_RISE:
+  on timer A: toggle clk; timer A = Q -> E_SET | cnt==0 -> E_PAR
+state O_RISE:
+  on timer A: toggle clk; timer A = Q -> O_SET | cnt==0 -> O_PAR
+state P_FALL:
+  on timer A: toggle clk; timer A = HALF -> P_RISE
+state P_RISE:
+  on timer A: toggle clk; timer A = Q -> STOP_SET
+state STOP_SET:
+  on timer A if clk low: release dat; error; event -> IDLE
+  on timer A: release dat; timer A = Q -> T_FALL
+state T_FALL:
+  on timer A: toggle clk; timer A = HALF -> T_RISE
+state T_RISE:
+  on timer A: toggle clk; event -> IDLE
+
+# ---- host to device: the start bit is on DATA before the first clock; the
+# host puts each next bit after a falling edge, REFLEX reads it 20 us after
+# the rising edge: 8 data bits, parity, stop, then the ACK clock (11 clocks)
+state RF_E:
+  on timer A: toggle clk; timer A = HALF -> RR_E | cnt==0 -> RP_E
+state RR_E:
+  on timer A: toggle clk; timer A = Q -> RS_E
+state RP_E:
+  on timer A: toggle clk; timer A = Q -> PS_E
+state RF_O:
+  on timer A: toggle clk; timer A = HALF -> RR_O | cnt==0 -> RP_O
+state RR_O:
+  on timer A: toggle clk; timer A = Q -> RS_O
+state RP_O:
+  on timer A: toggle clk; timer A = Q -> PS_O
+state RF_O2:
+  on timer A: toggle clk; timer A = HALF -> RR_O | cnt==0 -> RP_O
+state RF_E2:
+  on timer A: toggle clk; timer A = HALF -> RR_E | cnt==0 -> RP_E
+state RS_E:
+  on timer A: shift dat; cnt--; timer A = Q -> RF_E | sample==1 -> RF_O
+state RS_O:
+  on timer A: shift dat; cnt--; timer A = Q -> RF_O2 | sample==1 -> RF_E2
+state PS_E:                      # parity must be 1
+  on timer A if dat low: store_rx; error; timer A = Q -> K_FALL
+  on timer A: store_rx; timer A = Q -> K_FALL
+state PS_O:                      # parity must be 0
+  on timer A if dat high: store_rx; error; timer A = Q -> K_FALL
+  on timer A: store_rx; timer A = Q -> K_FALL
+state K_FALL:                    # the stop bit's clock
+  on timer A: toggle clk; timer A = HALF -> K_RISE
+state K_RISE:
+  on timer A: toggle clk; timer A = Q -> ACK
+state ACK:                       # DATA low for one more clock
+  on timer A: drive dat 0; timer A = Q -> A_FALL
+state A_FALL:
+  on timer A: toggle clk; timer A = HALF -> A_RISE
+state A_RISE:
+  on timer A: toggle clk; timer A = Q -> A_REL
+state A_REL:
+  on timer A: release dat; event -> IDLE
