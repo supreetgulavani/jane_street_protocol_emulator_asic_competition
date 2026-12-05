@@ -23,6 +23,14 @@ set_property -dict { PACKAGE_PIN E17 IOSTANDARD LVCMOS33 } [get_ports {JA[5]}]
 set_property -dict { PACKAGE_PIN F18 IOSTANDARD LVCMOS33 } [get_ports {JA[6]}]
 set_property -dict { PACKAGE_PIN G18 IOSTANDARD LVCMOS33 } [get_ports {JA[7]}]
 
+## slide switches: SW15 up feeds in[4:0] from SW4..SW0 instead of JA
+set_property -dict { PACKAGE_PIN J15 IOSTANDARD LVCMOS33 } [get_ports {SW[0]}]
+set_property -dict { PACKAGE_PIN L16 IOSTANDARD LVCMOS33 } [get_ports {SW[1]}]
+set_property -dict { PACKAGE_PIN M13 IOSTANDARD LVCMOS33 } [get_ports {SW[2]}]
+set_property -dict { PACKAGE_PIN R15 IOSTANDARD LVCMOS33 } [get_ports {SW[3]}]
+set_property -dict { PACKAGE_PIN R17 IOSTANDARD LVCMOS33 } [get_ports {SW[4]}]
+set_property -dict { PACKAGE_PIN V10 IOSTANDARD LVCMOS33 } [get_ports SW15]
+
 ## Pmod JB: out[4:0], EVT, ERROR, TDO
 set_property -dict { PACKAGE_PIN D14 IOSTANDARD LVCMOS33 } [get_ports {JB[0]}]
 set_property -dict { PACKAGE_PIN F16 IOSTANDARD LVCMOS33 } [get_ports {JB[1]}]
@@ -65,7 +73,7 @@ set_property -dict { PACKAGE_PIN V11 IOSTANDARD LVCMOS33 } [get_ports {LED[15]}]
 ## The Pmod pins, the UART and the button are asynchronous to the 60 MHz
 ## clock: REFLEX and the bridge synchronize every input, and the outputs
 ## have no timing relation to any external clock.
-set_false_path -from [get_ports {JA[*] JC[*] UART_TXD_IN CPU_RESETN}]
+set_false_path -from [get_ports {JA[*] JC[*] SW[*] SW15 UART_TXD_IN CPU_RESETN}]
 set_false_path -to   [get_ports {JB[*] JC[*] LED[*] UART_RXD_OUT}]
 
 set_property CONFIG_VOLTAGE 3.3 [current_design]

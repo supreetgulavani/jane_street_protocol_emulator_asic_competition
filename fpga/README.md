@@ -21,7 +21,10 @@ Only three things are FPGA-specific:
 | JC | `uio[7:0]` (bidirectional; weak pull-ups on) |
 
 LEDs 4..0 show `out`, LED5 EVT, LED6 ERROR, LED7 the MMCM lock, LEDs 15..8
-the `uio` pads. All Pmod pins are 3.3 V.
+the `uio` pads (lit when idle: the pull-ups). All Pmod pins are 3.3 V.
+
+**No wires:** with SW15 up, `in[4:0]` come from slide switches SW4..SW0
+instead of JA. `programs/board_switches.rfx` is the demo for it.
 
 ## Check it in simulation first
 
@@ -54,3 +57,21 @@ Program `fpga\out\reflex_nexys_a7.bit` with the Vivado Hardware Manager (or
     python fpga\reflex_link.py --port COM5 status
 
 `id` must print `0x52464c58 (REFLEX)`. LED7 on means the clock is running.
+
+## Demos
+
+**Switches, no wires.** SW15 up, then:
+
+    python fpga\reflex_link.py --port COM5 load programs\board_switches.rfx
+
+| Do | See |
+|---|---|
+| SW0 up/down | LD0 follows it: pass-through, the pin copied by the synchronizer |
+| SW1 up/down | LD1 follows it, through the rules (a rise rule, a fall rule) |
+| SW2 up | LD2 blinks at 2 Hz: a 1 ms timer counted 250 times per half |
+| SW3 up | LD5 (EVT) lights; `status` shows `evt 1` |
+
+**UART bit flip.** A 3.3 V USB-UART adapter: its TX to JA pin 1, its RX to
+JB pin 1, GND to a Pmod GND (SW15 down). Load `programs\uart_bitflip.rfx`,
+`go`, and type `ARFLX!` in a terminal at 115200 baud: it comes back `ARFLP!`
+(data bit 3 of the 5th byte flipped). `go` again to repeat.

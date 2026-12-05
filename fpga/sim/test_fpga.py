@@ -66,6 +66,8 @@ async def start(dut):
     cocotb.start_soon(Clock(dut.CLK100MHZ, 16666, unit="ps").start())
     dut.CPU_RESETN.value = 0
     dut.JA.value = 0
+    dut.SW.value = 0
+    dut.SW15.value = 0
     await ClockCycles(dut.CLK100MHZ, 10)
     dut.CPU_RESETN.value = 1
     pc = Pc(dut)
@@ -114,3 +116,45 @@ async def program_load_and_pass_through_on_the_pmods(dut):
     await ClockCycles(dut.CLK100MHZ, 50)
     jb = int(dut.JB.value)                     # every bit defined (pull-ups on JC)
     assert (jb >> 5) & 1 == 1 and (jb >> 6) & 1 == 0, f"EVT on JB[5], no ERROR: {jb:#04x}"
+
+
+@cocotb.test()
+async def switch_demo_without_wires(dut):
+    """programs/board_switches.rfx with SW15 up: SW0 passes to LD0, SW1 drives
+    LD1 through the rules, SW3 raises EVT, SW2 makes LD2 blink (the timer
+    shortened from 1 ms to 10 us here). SW15 down hands in[4:0] back to JA."""
+    pc = await start(dut)
+    src = (ROOT / "programs" / "board_switches.rfx").read_text()
+    src = src.replace("const MS   = 1ms", "const MS   = 10us")
+    img = compile_text(src)
+    for a, d in img.csr_writes():
+        await pc.csr_write(a, d)
+    await ClockCycles(dut.CLK100MHZ, 20)
+    led = lambda i: (int(dut.LED.value) >> i) & 1          # noqa: E731
+    dut.SW15.value = 1
+    for v in (1, 0, 1):
+        dut.SW.value = v                                   # SW0 only
+        await ClockCycles(dut.CLK100MHZ, 5)
+        assert led(0) == v, "SW0 -> LD0 pass-through"
+    dut.SW.value = 0b00011                                 # SW1 up
+    await ClockCycles(dut.CLK100MHZ, 20)
+    assert led(1) == 1, "SW1 rise -> LD1 on"
+    dut.SW.value = 0b00001
+    await ClockCycles(dut.CLK100MHZ, 20)
+    assert led(1) == 0, "SW1 fall -> LD1 off"
+    assert led(5) == 0
+    dut.SW.value = 0b01001                                 # SW3 up
+    await ClockCycles(dut.CLK100MHZ, 20)
+    assert led(5) == 1, "SW3 -> EVT on LD5"
+    dut.SW.value = 0b00101                                 # SW2 up: blink
+    last, flips = led(2), 0
+    for _ in range(4 * 250 * 600 // 100 + 2000):
+        await ClockCycles(dut.CLK100MHZ, 100)
+        if led(2) != last:
+            last, flips = led(2), flips + 1
+            if flips == 3:
+                break
+    assert flips == 3, f"LD2 blinked {flips} times"
+    dut.SW15.value = 0                                     # back to JA (0)
+    await ClockCycles(dut.CLK100MHZ, 5)
+    assert led(0) == 0, "SW15 down: in[0] from JA again"

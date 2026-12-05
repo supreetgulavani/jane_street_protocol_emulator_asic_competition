@@ -6,7 +6,8 @@
 *              fpga/sram_fpga.v; the host port is driven by the PC over
 *              the board's USB-UART (fpga/uart_host_bridge.sv).
 *
-*   Pmod JA[4:0]  in[4:0]   (ui_in[7:3])      protocol inputs
+*   Pmod JA[4:0]  in[4:0]   (ui_in[7:3])      protocol inputs; with SW15
+*                 up, in[4:0] come from slide switches SW4..SW0 instead
 *   Pmod JB[4:0]  out[4:0]  (uo_out[7:3])     protocol outputs
 *   Pmod JB[5]    EVT, JB[6] ERROR, JB[7] TDO (uo_out[1], [2], [0])
 *   Pmod JC[7:0]  uio[7:0]                    bidirectional channels
@@ -30,6 +31,8 @@ module nexys_a7_top (
     input  wire        UART_TXD_IN,     // from the PC (FTDI TX)
     output wire        UART_RXD_OUT,    // to the PC (FTDI RX)
     input  wire [7:0]  JA,
+    input  wire [4:0]  SW,              // slide switches SW4..SW0
+    input  wire        SW15,            // up: in[4:0] from SW4..SW0, not JA
     output wire [7:0]  JB,
     inout  wire [7:0]  JC,
     output wire [15:0] LED
@@ -88,7 +91,7 @@ uart_host_bridge u_link (
 
 // ------------------------------------------------------------ REFLEX
 tt_um_supreetgulavani_reflex u_reflex (
-	.ui_in  ({JA[4:0], tdi, tms, tck}),
+	.ui_in  ({SW15 ? SW : JA[4:0], tdi, tms, tck}),
 	.uo_out (uo_out),
 	.uio_in (uio_in),
 	.uio_out(uio_out),

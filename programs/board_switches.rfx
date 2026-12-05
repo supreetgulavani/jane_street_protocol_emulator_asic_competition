@@ -1,0 +1,39 @@
+# Board demo with no wires: on the Nexys A7, SW15 up feeds in[4:0] from
+# slide switches SW0..SW4 instead of Pmod JA (fpga/nexys_a7_top.sv), and
+# LD0..LD4 show out[4:0], LD5 EVT.
+#
+#   SW0 -> LD0   pass-through: the pin copied by the synchronizer, no rules
+#   SW1 -> LD1   the rules: a rise drives LD1 on, a fall drives it off
+#   SW2 up       LD2 blinks: a 1 ms timer counted down 250 times per half
+#   SW3 up       EVT (LD5); 'status' shows evt 1
+#
+# Switches bounce for a few ms; every rule here ends in the right state
+# whatever the bounce does.
+
+clock 60MHz
+pin sw0 = in[0]
+pin sw1 = in[1]
+pin sw2 = in[2]
+pin sw3 = in[3]
+pin led0 = out[0] idle 0
+pin led1 = out[1] idle 0
+pin led2 = out[2] idle 0
+pass sw0 -> led0
+
+const MS   = 1ms
+const HALF = 250                  # x 1 ms = 250 ms on, 250 ms off
+
+state WAIT:
+  on sw1 rise: drive led1 1 -> WAIT
+  on sw1 fall: drive led1 0 -> WAIT
+  on sw3 rise: event -> WAIT
+  on sw2 high: cnt = HALF -> ARM
+state ARM:
+  on always: timer A = MS -> TICK
+state TICK:
+  on timer A: cnt--; timer A = MS -> TICK | cnt==0 -> FLIP
+  on sw1 rise: drive led1 1 -> TICK
+  on sw1 fall: drive led1 0 -> TICK
+  on sw3 rise: event -> TICK
+state FLIP:
+  on always: toggle led2 -> WAIT
