@@ -87,8 +87,20 @@ assign cw    = cfg[29:24];
 assign crefl = cfg[30];
 assign cinv  = cfg[31];
 
-logic [31:0] cmask;                // the low cw bits
-assign cmask = (cw >= 6'd32) ? 32'hFFFF_FFFF : ((32'd1 << cw) - 32'd1);
+// cmask: the low cw bits; ctop: one-hot, bit cw-1 (mod 32) of the CRC,
+// the bit that leaves it MSB-first. Both are registered from LANE_CFG: the
+// shift and the variable index were the chip's worst setup path, and the
+// host changes cfg only while the lane is idle, frames before any use.
+logic [31:0] cmask, ctop;
+always_ff @(posedge clk) begin
+	if (!rst_n) begin
+		cmask <= 32'd0;
+		ctop  <= 32'd0;
+	end else begin
+		cmask <= (cw >= 6'd32) ? 32'hFFFF_FFFF : ((32'd1 << cw) - 32'd1);
+		ctop  <= 32'd1 << (cw[4:0] - 5'd1);
+	end
+end
 
 logic [15:0] per1;                 // period - 1, at least 0
 assign per1 = (period == 16'd0) ? 16'd0 : period - 16'd1;
@@ -98,16 +110,16 @@ assign per1 = (period == 16'd0) ? 16'd0 : period - 16'd1;
 // that call it, and two always_comb blocks calling one function in the same
 // cycle then wake each other forever (a zero-time loop, seen in simulation).
 function automatic logic [31:0] crc_step_tx(input logic [31:0] c, input logic d,
-                                            input logic refl, input logic [4:0] w,  // width mod 32
+                                            input logic refl, input logic [31:0] t,  // one-hot top bit
                                             input logic [31:0] p, input logic [31:0] m);
 	crc_step_tx = refl ? (((c >> 1) ^ ((c[0] ^ d) ? p : 32'd0)) & m)
-	                   : (((c << 1) ^ ((c[w - 5'd1] ^ d) ? p : 32'd0)) & m);
+	                   : (((c << 1) ^ (((|(c & t)) ^ d) ? p : 32'd0)) & m);
 endfunction
 function automatic logic [31:0] crc_step_rx(input logic [31:0] c, input logic d,
-                                            input logic refl, input logic [4:0] w,
+                                            input logic refl, input logic [31:0] t,
                                             input logic [31:0] p, input logic [31:0] m);
 	crc_step_rx = refl ? (((c >> 1) ^ ((c[0] ^ d) ? p : 32'd0)) & m)
-	                   : (((c << 1) ^ ((c[w - 5'd1] ^ d) ? p : 32'd0)) & m);
+	                   : (((c << 1) ^ (((|(c & t)) ^ d) ? p : 32'd0)) & m);
 endfunction
 
 logic op_tx, op_abort, op_rx, op_rx_stop, op_crc_reset;
@@ -216,7 +228,7 @@ always_comb begin
 				n_nb     = bits_v - 4'd1;
 				n_lastb  = last_v;
 				if (b_tskip == 4'd0)
-					n_tcrc = crc_step_tx(b_tcrc, bit_v, crefl, cw[4:0], poly, cmask);
+					n_tcrc = crc_step_tx(b_tcrc, bit_v, crefl, ctop, poly, cmask);
 				else if (bits_v == 4'd1)
 					n_tskip = b_tskip - 4'd1;           // a byte the CRC skips
 				if (bits_v == 4'd1 && last_v) begin
@@ -226,7 +238,7 @@ always_comb begin
 			end
 		end else if (b_tph == P_CRC) begin
 			cv       = cinv ? ~b_tcrc : b_tcrc;
-			bit_v    = crefl ? cv[0] : cv[cw[4:0] - 5'd1];
+			bit_v    = crefl ? cv[0] : |(cv & ctop);
 			have_bit = 1'b1;
 			n_tcrc   = crefl ? (b_tcrc >> 1) : ((b_tcrc << 1) & cmask);
 			n_cleft  = cleft - 6'd1;
@@ -397,7 +409,7 @@ always_comb begin
 				n_hs = lsb ? {d_v, hs[7:1]} : {hs[6:0], d_v};
 				if (n_hs == sync[7:0]) begin n_rsync = 1'b1; n_rnb = 4'd0; n_rskip = sync[15:13]; end
 			end else begin
-				if (rskip == 3'd0) n_rcrc = crc_step_rx(rcrc, d_v, crefl, cw[4:0], poly, cmask);
+				if (rskip == 3'd0) n_rcrc = crc_step_rx(rcrc, d_v, crefl, ctop, poly, cmask);
 				n_rsh  = lsb ? {d_v, rsh[7:1]} : {rsh[6:0], d_v};
 				n_rnb  = rnb + 4'd1;
 				if (rnb == 4'd7) begin
