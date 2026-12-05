@@ -10,12 +10,12 @@
 `default_nettype none
 
 module reflex_host (
-    input  logic        clk,
-    input  logic        rst_n,
+    input  wire         clk,
+    input  wire         rst_n,
 
-    input  logic        tck,
-    input  logic        tms,
-    input  logic        tdi,
+    input  wire         tck,
+    input  wire         tms,
+    input  wire         tdi,
     output logic        tdo,
 
     // engine control
@@ -26,7 +26,7 @@ module reflex_host (
     output logic        step,
     output logic        go_evt,
     output logic        srst,
-    input  logic        halt_req,
+    input  wire         halt_req,
 
     // configuration
     output logic [7:0]  cfg_od,
@@ -44,7 +44,7 @@ module reflex_host (
     output logic [31:0] crc_init,
     output logic [31:0] crc_residue,
     output logic [15:0] lane_sync,
-    input  logic [31:0] crc_value,
+    input  wire  [31:0] crc_value,
 
     // frame buffer (reflex_frame owns its registers; the host decodes them)
     output logic        fb_wr_addr,
@@ -53,48 +53,48 @@ module reflex_host (
     output logic        fb_wr_tx,
     output logic        fb_wr_rx,
     output logic [31:0] fb_wdata,
-    input  logic [10:0] fb_hptr,
-    input  logic [7:0]  fb_hdata,
-    input  logic [31:0] fb_tx_cfg,
-    input  logic [31:0] fb_rx_cfg,
-    input  logic [11:0] fb_rx_cnt,
+    input  wire  [10:0] fb_hptr,
+    input  wire  [7:0]  fb_hdata,
+    input  wire  [31:0] fb_tx_cfg,
+    input  wire  [31:0] fb_rx_cfg,
+    input  wire  [11:0] fb_rx_cnt,
 
     // rule memory, host side
     output logic        mem_wen,
     output logic        mem_ren,
     output logic [7:0]  mem_addr,
     output logic [63:0] mem_din,
-    input  logic [63:0] mem_dout,
-    input  logic        mem_busy,     // the rule fetch owns the port this cycle
+    input  wire  [63:0] mem_dout,
+    input  wire         mem_busy,     // the rule fetch owns the port this cycle
 
     // constant table, host side
     output logic        const_we,
     output logic [3:0]  const_addr,
     output logic [15:0] const_wdata,
-    input  logic [15:0] const_rdata,
+    input  wire  [15:0] const_rdata,
 
     // FIFOs, host side
     output logic        tx_push,
     output logic [8:0]  tx_wdata,     // {last, byte}
     output logic        rx_pop,
-    input  logic [9:0]  rx_rdata,     // {valid, last, byte}
+    input  wire  [9:0]  rx_rdata,     // {valid, last, byte}
 
     // status
-    input  logic [5:0]  state,
-    input  logic [5:0]  link,         // the return state of a call (read in START)
-    input  logic [1:0]  phase,
-    input  logic        tx_empty,
-    input  logic        tx_full,
-    input  logic        rx_empty,
-    input  logic        rx_full,
-    input  logic [7:0]  cnt,
-    input  logic [7:0]  sr,
-    input  logic [15:0] now,
-    input  logic [15:0] meas,
+    input  wire  [5:0]  state,
+    input  wire  [5:0]  link,         // the return state of a call (read in START)
+    input  wire  [1:0]  phase,
+    input  wire         tx_empty,
+    input  wire         tx_full,
+    input  wire         rx_empty,
+    input  wire         rx_full,
+    input  wire  [7:0]  cnt,
+    input  wire  [7:0]  sr,
+    input  wire  [15:0] now,
+    input  wire  [15:0] meas,
 
     // sticky flags
-    input  logic [4:0]  err_set,      // {rx_ovf, tx_unf, tx_ovf, overrun, rule}
-    input  logic        evt_set,
+    input  wire  [4:0]  err_set,      // {rx_ovf, tx_unf, tx_ovf, overrun, rule}
+    input  wire         evt_set,
     output logic        evt,
     output logic        err_any
 );

@@ -24,14 +24,14 @@ module uart_host_bridge #(
     parameter int BAUD   = 3_000_000,
     parameter int HALF   = 4             // clock cycles per TCK half period
 ) (
-    input  logic clk,
-    input  logic rst_n,
-    input  logic rxd,                    // from the PC
+    input  wire  clk,
+    input  wire  rst_n,
+    input  wire  rxd,                    // from the PC
     output logic txd,                    // to the PC
     output logic tck,
     output logic tms,
     output logic tdi,
-    input  logic tdo
+    input  wire  tdo
 );
 
 localparam int DIV = CLK_HZ / BAUD;      // cycles per UART bit

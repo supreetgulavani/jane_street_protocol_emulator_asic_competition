@@ -11,38 +11,38 @@
 `default_nettype none
 
 module reflex_io (
-    input   logic           clk,
-    input   logic           rst_n,
+    input   wire            clk,
+    input   wire            rst_n,
 
-    input   logic   [12:0]  pins_in,
+    input   wire    [12:0]  pins_in,
 
-    input   logic           active,             // engine running 
-    input   logic           armed,              // match enabler this cycle
-    input   logic           init,               // program start/restart
-    input   logic   [1:0]   tmr_evt,            // live timer expiry
-    input   logic           go_evt,             // live host GO
-    input   logic   [1:0]   tmr_clr,            // timer stopped/reloaded
-    input   logic   [32:0]  keep,               // matched but lost priority: serve later
-    input   logic   [3:0]   lane_evt,           // lane events {error, RX end, RX byte, TX done}
+    input   wire            active,             // engine running 
+    input   wire            armed,              // match enabler this cycle
+    input   wire            init,               // program start/restart
+    input   wire    [1:0]   tmr_evt,            // live timer expiry
+    input   wire            go_evt,             // live host GO
+    input   wire    [1:0]   tmr_clr,            // timer stopped/reloaded
+    input   wire    [32:0]  keep,               // matched but lost priority: serve later
+    input   wire    [3:0]   lane_evt,           // lane events {error, RX end, RX byte, TX done}
 
     output  logic   [12:0]  pin_sync,          // synchronized pin level
     output  logic   [32:0]  seen,               // event visible to matcher
     output  logic           overrun,            // event was lost
 
-    input   logic           exec,               // action cycle
+    input   wire            exec,               // action cycle
     // pin actions of executing rule (ch, op)
-    input   logic   [3:0]   p1_ch,
-    input   logic   [2:0]   p1_op,
-    input   logic   [3:0]   p2_ch,
-    input   logic   [2:0]   p2_op,
-    input   logic           bit_pre,            // data bit before data op
-    input   logic           bit_post,           // data bit after data op
-    input   logic           bit_smp,            // sampled bit
+    input   wire    [3:0]   p1_ch,
+    input   wire    [2:0]   p1_op,
+    input   wire    [3:0]   p2_ch,
+    input   wire    [2:0]   p2_op,
+    input   wire            bit_pre,            // data bit before data op
+    input   wire            bit_post,           // data bit after data op
+    input   wire            bit_smp,            // sampled bit
 
-    input   logic   [7:0]   cfg_od,             // open drain set
-    input   logic   [7:0]   cfg_init_oe,        // idle enables
-    input   logic   [12:0]  cfg_init_val,       // idle values
-    input   logic   [12:0]  cfg_filter,         // glitch filter on, per input pin
+    input   wire    [7:0]   cfg_od,             // open drain set
+    input   wire    [7:0]   cfg_init_oe,        // idle enables
+    input   wire    [12:0]  cfg_init_val,       // idle values
+    input   wire    [12:0]  cfg_filter,         // glitch filter on, per input pin
 
     output  logic   [12:0]  out_val,            // o/p flops
     output  logic   [7:0]   out_oe              // o/p enable flops - bidirectional channel 

@@ -10,19 +10,19 @@
 `default_nettype none
 
 module reflex_timer (
-	input  logic        clk,
-	input  logic        rst_n,
+	input  wire         clk,
+	input  wire         rst_n,
 
-	input  logic        init,
-		input  logic        en_a, en_b,   // engine active: time runs
-	input  logic        exec,
-	input  logic [3:0]  tmr_op,
-	input  logic [3:0]  const_idx,
+	input  wire         init,
+		input  wire         en_a, en_b,   // engine active: time runs
+	input  wire         exec,
+	input  wire  [3:0]  tmr_op,
+	input  wire  [3:0]  const_idx,
 
 	// constant table, host side
-	input  logic        const_we,
-	input  logic [3:0]  const_addr,
-	input  logic [15:0] const_wdata,
+	input  wire         const_we,
+	input  wire  [3:0]  const_addr,
+	input  wire  [15:0] const_wdata,
 	output logic [15:0] const_rdata,
 
 	output logic [7:0]  cval_lo,      // const[const_idx][7:0], for the data path

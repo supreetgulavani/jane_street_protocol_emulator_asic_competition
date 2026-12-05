@@ -11,39 +11,39 @@
 `default_nettype none
 
 module reflex_data (
-	input  logic        clk,
-    input  logic        rst_n,
+	input  wire         clk,
+    input  wire         rst_n,
 
-    input  logic        init,
-    input  logic        srst,
-    input  logic        exec,
-    input  logic [2:0]  data_op,
-    input  logic [3:0]  smp_src,
-    input  logic [1:0]  cnt_op,
-    input  logic [1:0]  alt_cond,
-    input  logic [12:0] snap,
-    input  logic [7:0]  cval,         // low byte of const[const_idx]
-    input  logic [7:0]  meas,         // low byte of the measured interval
+    input  wire         init,
+    input  wire         srst,
+    input  wire         exec,
+    input  wire  [2:0]  data_op,
+    input  wire  [3:0]  smp_src,
+    input  wire  [1:0]  cnt_op,
+    input  wire  [1:0]  alt_cond,
+    input  wire  [12:0] snap,
+    input  wire  [7:0]  cval,         // low byte of const[const_idx]
+    input  wire  [7:0]  meas,         // low byte of the measured interval
 
-    input  logic        cfg_msb_first,
-    input  logic [7:0]  cfg_match,
-    input  logic [7:0]  cfg_mask,
+    input  wire         cfg_msb_first,
+    input  wire  [7:0]  cfg_match,
+    input  wire  [7:0]  cfg_mask,
 
     // host side of the FIFOs
-    input  logic        tx_push,
-    input  logic [8:0]  tx_wdata,     // {last, byte}
-    input  logic        rx_pop,
+    input  wire         tx_push,
+    input  wire  [8:0]  tx_wdata,     // {last, byte}
+    input  wire         rx_pop,
     // the serial lane's side of the FIFOs. While the lane transmits from the
     // TX FIFO (or receives into the RX FIFO), rules must not load_tx / xchg
     // (store_rx): the lane has priority and the rule's access is dropped.
-    input  logic        lane_pop,
-    input  logic        lane_push,
-    input  logic [7:0]  lane_byte,
+    input  wire         lane_pop,
+    input  wire         lane_push,
+    input  wire  [7:0]  lane_byte,
     output logic [8:0]  tx_head,      // the TX FIFO's oldest entry {last, byte}
     // frame buffer: a load_mem returns its byte into sr one cycle later
     // (never an EXEC cycle), and store_mem writes sr_n
-    input  logic        mem_load,
-    input  logic [7:0]  mem_data,
+    input  wire         mem_load,
+    input  wire  [7:0]  mem_data,
     output logic [7:0]  sr_next,
     output logic [9:0]  rx_rdata,     // {valid, last, byte}
 

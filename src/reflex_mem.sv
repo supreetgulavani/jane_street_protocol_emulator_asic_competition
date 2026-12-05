@@ -10,11 +10,11 @@
 `default_nettype none
 
 module reflex_mem (
-    input  logic        clk,
-    input  logic        ren,
-    input  logic        wen,
-    input  logic [7:0]  addr,
-    input  logic [63:0] din,
+    input  wire         clk,
+    input  wire         ren,
+    input  wire         wen,
+    input  wire  [7:0]  addr,
+    input  wire  [63:0] din,
     output logic [63:0] dout
 );
 

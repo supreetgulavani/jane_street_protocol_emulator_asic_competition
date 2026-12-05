@@ -18,17 +18,17 @@
 `default_nettype none
 
 module reflex_frame (
-    input  logic        clk,
-    input  logic        rst_n,
-    input  logic        init,
+    input  wire         clk,
+    input  wire         rst_n,
+    input  wire         init,
 
     // host: register writes and the FBUF_DATA read strobe
-    input  logic        wr_addr,      // FBUF_ADDR  <- wdata[10:0]
-    input  logic        wr_data,      // FBUF_DATA  <- wdata[7:0]: mem[hptr++]
-    input  logic        rd_data,      // FBUF_DATA read: returns hdata, then hptr++
-    input  logic        wr_tx,        // FBUF_TX    <- {lane[31], len[22:11], base[10:0]}
-    input  logic        wr_rx,        // FBUF_RX    <- {lane[31], base[10:0]}
-    input  logic [31:0] wdata,
+    input  wire         wr_addr,      // FBUF_ADDR  <- wdata[10:0]
+    input  wire         wr_data,      // FBUF_DATA  <- wdata[7:0]: mem[hptr++]
+    input  wire         rd_data,      // FBUF_DATA read: returns hdata, then hptr++
+    input  wire         wr_tx,        // FBUF_TX    <- {lane[31], len[22:11], base[10:0]}
+    input  wire         wr_rx,        // FBUF_RX    <- {lane[31], base[10:0]}
+    input  wire  [31:0] wdata,
     output logic [10:0] hptr,
     output logic [7:0]  hdata,
     output logic [31:0] tx_cfg,
@@ -36,20 +36,20 @@ module reflex_frame (
     output logic [11:0] rx_cnt,
 
     // the executing rule
-    input  logic        exec,
-    input  logic [1:0]  mem_op,       // 1 ptr <- const, 2 sr <- mem[ptr++], 3 mem[ptr++] <- sr
-    input  logic [2:0]  lane_op,      // with mem_op 1: the lane uses the slot cval = {len, addr}
-    input  logic [15:0] cval,
-    input  logic [7:0]  sr_n,         // the shift register after this rule's data op
+    input  wire         exec,
+    input  wire  [1:0]  mem_op,       // 1 ptr <- const, 2 sr <- mem[ptr++], 3 mem[ptr++] <- sr
+    input  wire  [2:0]  lane_op,      // with mem_op 1: the lane uses the slot cval = {len, addr}
+    input  wire  [15:0] cval,
+    input  wire  [7:0]  sr_n,         // the shift register after this rule's data op
     output logic        sr_load,      // the cycle after a load_mem: sr <- sr_data
     output logic [7:0]  sr_data,
 
     // the lane: TX reads, RX writes
-    input  logic        b_pop,
+    input  wire         b_pop,
     output logic        b_empty,
     output logic [8:0]  b_head,       // {last, byte}
-    input  logic        b_push,
-    input  logic [7:0]  b_byte,
+    input  wire         b_push,
+    input  wire  [7:0]  b_byte,
 
     // which source the lane uses, and the held-back start of a slot TX
     output logic        tx_buf,       // the lane transmits from the buffer

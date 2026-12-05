@@ -11,16 +11,16 @@
 `default_nettype none
 
 module reflex_seq (
-    input  logic       clk,
-    input  logic       rst_n,
+    input  wire        clk,
+    input  wire        rst_n,
 
-    input  logic       run,          // CTRL.run
-    input  logic       init,         // restart at the START state
-    input  logic [5:0] start,        // START register: where init restarts
-    input  logic       step,         // allow one rule to fire then stop
+    input  wire        run,          // CTRL.run
+    input  wire        init,         // restart at the START state
+    input  wire  [5:0] start,        // START register: where init restarts
+    input  wire        step,         // allow one rule to fire then stop
 
-    input  logic       fire,         // a rule matched (only when armed)
-    input  logic [5:0] nxt_state,    // decided in the EXEC cycle
+    input  wire        fire,         // a rule matched (only when armed)
+    input  wire  [5:0] nxt_state,    // decided in the EXEC cycle
 
     output logic [5:0] state,
     output logic [1:0] phase,

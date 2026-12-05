@@ -11,23 +11,23 @@
 `default_nettype none
 
 module reflex_rules (
-    input  logic        clk,
-    input  logic        rst_n,
+    input  wire         clk,
+    input  wire         rst_n,
 
-    input  logic [63:0] mem_dout,
-    input  logic [3:0]  cache_we,
+    input  wire  [63:0] mem_dout,
+    input  wire  [3:0]  cache_we,
 
-    input  logic        armed,
-    input  logic [32:0] seen,         // [12:0] rise, [25:13] fall, 26/27 timers, 28 go, 32:29 lane
-    input  logic [12:0] pin_sync,
-    input  logic        run_a,
-    input  logic        run_b,
-    input  logic        cntz,
-    input  logic        mtch,
-    input  logic        txne,
-    input  logic        tx_last,
-    input  logic        lane_crc_ok,
-    input  logic        lane_busy,
+    input  wire         armed,
+    input  wire  [32:0] seen,         // [12:0] rise, [25:13] fall, 26/27 timers, 28 go, 32:29 lane
+    input  wire  [12:0] pin_sync,
+    input  wire         run_a,
+    input  wire         run_b,
+    input  wire         cntz,
+    input  wire         mtch,
+    input  wire         txne,
+    input  wire         tx_last,
+    input  wire         lane_crc_ok,
+    input  wire         lane_busy,
 
     output logic        fire,
     output logic [1:0]  fire_idx,

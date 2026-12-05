@@ -16,27 +16,27 @@
 `default_nettype none
 
 module reflex_lane (
-    input  logic        clk,
-    input  logic        rst_n,
-    input  logic        init,
+    input  wire         clk,
+    input  wire         rst_n,
+    input  wire         init,
 
     // configuration (host registers)
-    input  logic [31:0] cfg,          // LANE_CFG, fields below
-    input  logic [15:0] period,       // cycles per bit (per half-bit in Manchester)
-    input  logic [31:0] poly,         // CRC polynomial (reflected when cfg.crc_refl)
-    input  logic [31:0] crc_init,     // CRC start value
-    input  logic [31:0] residue,      // RX: CRC value after a good frame
-    input  logic [15:0] sync,         // [8] RX hunts for sync byte [7:0] first;
+    input  wire  [31:0] cfg,          // LANE_CFG, fields below
+    input  wire  [15:0] period,       // cycles per bit (per half-bit in Manchester)
+    input  wire  [31:0] poly,         // CRC polynomial (reflected when cfg.crc_refl)
+    input  wire  [31:0] crc_init,     // CRC start value
+    input  wire  [31:0] residue,      // RX: CRC value after a good frame
+    input  wire  [15:0] sync,         // [8] RX hunts for sync byte [7:0] first;
                                       // [12:9] TX, [15:13] RX: bytes at the start
                                       // of a frame that the CRC does not cover
 
     // operation of the executing rule
-    input  logic        exec,
-    input  logic [2:0]  op,
+    input  wire         exec,
+    input  wire  [2:0]  op,
 
     // TX FIFO, read side
-    input  logic        tx_empty,
-    input  logic [8:0]  tx_head,      // {last, byte}
+    input  wire         tx_empty,
+    input  wire  [8:0]  tx_head,      // {last, byte}
     output logic        tx_pop,
 
     // RX FIFO, write side
@@ -44,7 +44,7 @@ module reflex_lane (
     output logic [7:0]  rx_byte,
 
     // pins
-    input  logic [12:0] pin_lvl,      // what the matcher sees (synchronized, filtered)
+    input  wire  [12:0] pin_lvl,      // what the matcher sees (synchronized, filtered)
     output logic        own_p,        // the lane drives channel ch_p ...
     output logic        own_n,        // ... and ch_n
     output logic        lvl_p,

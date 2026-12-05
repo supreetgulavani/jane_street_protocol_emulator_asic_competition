@@ -11,17 +11,17 @@
 `default_nettype none
 
 module reflex_core(
-  	input  logic            clk,
-    input  logic            rst_n,
+  	input  wire             clk,
+    input  wire             rst_n,
 
-    input  logic            tck,
-    input  logic            tms,
-    input  logic            tdi,
+    input  wire             tck,
+    input  wire             tms,
+    input  wire             tdi,
     output logic            tdo,
     output logic            evt,
     output logic            err_any,
 
-    input  logic    [12:0]  pins_in,      // {in[4:0], uio[7:0]}
+    input  wire     [12:0]  pins_in,      // {in[4:0], uio[7:0]}
     output logic    [12:0]  out_val,      // {out[4:0], uio[7:0]}
     output logic    [7:0]   out_oe,
     output logic    [7:0]   cfg_od
