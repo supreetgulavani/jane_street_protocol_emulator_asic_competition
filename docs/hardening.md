@@ -1,15 +1,21 @@
 # Hardening REFLEX
 
-**Status: hardened with both SRAMs at 60 MHz (4 Dec 2026, commit 3d31a72, on
-Actions and locally).** Precheck passes every check (full KLayout DRC
-included); the gate-level suite passes 60 of 60, frame-buffer slots and
-subroutines included. LVS and antenna pass; IR drop reports all shapes on VPWR and VGND
-connected (worst drop 0.16 / 0.20 mV); detailed routing is clean after 4
-iterations. Timing at 16.667 ns: worst setup slack 3.08 ns (slow corner),
-worst hold slack 0.13 ns (fast), no violations. 19 812 standard cells, 38.6% of
-the tile used (27.4% by cells). This includes the frame-buffer slots and the
-subroutine register. The harden of 3 Dec (commit f4ac31e, before both) had
-1.60 ns of setup slack and passed the precheck and 57 of 57 gate-level tests.
+**Status: hardened with both SRAMs at 60 MHz (5 Dec 2026, commit 856c10c, on
+Actions).** Precheck passes every check (full KLayout DRC included) and the
+gate-level suite passes, pass-through included. LVS and antenna pass; IR drop
+worst 0.15 mV; detailed routing is clean after 6 iterations. Timing at
+16.667 ns: worst setup slack 1.59 ns (slow corner; 7.09 ns typical), worst
+hold slack 0.12 ns (fast), no violations. 20 510 standard cells, 39.4% of the
+tile used (28.4% by cells). Also verified on an FPGA (`fpga/`, Nexys A7 at
+60 MHz, 2.60 ns slack in Vivado).
+
+Setup slack history: 3.08 ns (4 Dec, 3d31a72) then 1.13 ns with pass-through
+(0245148), where the worst path ran from the lane's CRC width through a
+shift and a variable bit select: those are now registers (856c10c). The
+worst path now runs from the host port's state through rule selection to the
+action register: `fire` and `fire_idx` load all 49 action bits, and the
+placement repair buffers that fanout as a chain of 13 `buf_1` (about 5 ns).
+Slack moves by 1 to 2 ns between placements of the same netlist.
 
 What changed the timing, in `src/config.json`: `PL_TARGET_DENSITY_PCT` 45 (for
 routing, see below) stretched one path to an 837 um unbuffered wire from a
@@ -19,14 +25,14 @@ does) and `PL_TIMING_DRIVEN` fixed it, both before global routing.
 
 Left over, none of which fails the flow or the precheck:
 
-- **Max slew, 59 pins at the slow corner, all SRAM inputs** (no standard cell
-  left): 40 on the frame buffer's `A_BM`, 11 on its `A_DIN`, its `A_MEN` and
-  `A_WEN`, 6 on the rule memory's `A_DIN`; worst 0.98 ns against the macro's
-  0.595 ns limit (it was 1.4 ns), so the macro's timing there is extrapolated.
+- **Max slew, 44 pins at the slow corner (59 on 4 Dec), all SRAM inputs** (no
+  standard cell left): 40 on the frame buffer's `A_BM`, 4 on `A_DIN`; on 4 Dec
+  the worst was 0.98 ns against the macro's 0.595 ns limit, so the macro's
+  timing there is extrapolated.
   Each byte-enable of the frame buffer's bit mask drives 8 mask pins spread
   across the macro.
-- Max cap: 9 pins, the worst the rule memory's own `A_DOUT` outputs
-  (0.075 pF against 0.064).
+- Max cap: 15 pins (9 on 4 Dec), mostly the rule memory's own `A_DOUT` outputs
+  (0.075 pF against 0.064 on 4 Dec).
 
 ## What is ready
 
