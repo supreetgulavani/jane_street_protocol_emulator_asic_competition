@@ -53,6 +53,7 @@ async def jtag_reset_and_idcode(dut):
     assert tap.state == J.IDLE
     assert not tap.violations, tap.violations
     assert min(tap.setup_ns) >= 200, f"TMS/TDI setup {min(tap.setup_ns)} ns"
+    assert min(tap.hold_ns) >= 400, f"TMS/TDI hold {min(tap.hold_ns)} ns"
     assert b.error == 0
 
 

@@ -26,6 +26,7 @@ NEXT = {  # state: (next with TMS 0, next with TMS 1)
 IR_LEN, IR_CAPTURE = 4, 0b0101
 I_USER, I_IDCODE, I_BYPASS = 0x8, 0xE, 0xF
 IDCODE = 0x1234_5677           # bit 0 is 1, as the standard requires
+HOLD_NS = 100                  # TMS/TDI hold after the rising edge of TCK
 
 
 class JtagTargetModel:
@@ -39,6 +40,7 @@ class JtagTargetModel:
         self.sr, self.sr_len = 0, 1
         self.visited = []                  # every state entered, in order
         self.setup_ns = []                 # TMS/TDI setup before each TCK rise
+        self.hold_ns = []                  # TCK rise to the next TMS/TDI change
         self.violations = []
 
     def _dr(self):
@@ -73,16 +75,21 @@ class JtagTargetModel:
         from cocotb.utils import get_sim_time
         tck, tms, tdi = self.get("tck"), self.get("tms"), self.get("tdi")
         changed = get_sim_time("ns")
+        rose = changed - 1_000_000             # no rising edge seen yet
         self.set_tdo(1)
         while True:
             await Edge(self.sig)
             now = get_sim_time("ns")
             n_tck, n_tms, n_tdi = self.get("tck"), self.get("tms"), self.get("tdi")
             if (n_tms, n_tdi) != (tms, tdi):
-                if tck == 1 and n_tck == 1:
-                    self.violations.append(f"TMS/TDI changed while TCK high at {now} ns")
+                # sampled on the rising edge: they must hold after it. A change
+                # with the falling edge is normal.
+                if now - rose < HOLD_NS:
+                    self.violations.append(f"TMS/TDI changed {now - rose} ns after TCK rose, at {now} ns")
+                self.hold_ns.append(now - rose)
                 changed = now
             if tck == 0 and n_tck == 1:
+                rose = now
                 self.setup_ns.append(now - changed)
                 self._rise(n_tms, n_tdi)
             elif tck == 1 and n_tck == 0:

@@ -1,18 +1,26 @@
 # Hardening REFLEX
 
-**Status: hardened with both SRAMs at 60 MHz (5 Dec 2026, commit 856c10c, on
-Actions).** Precheck passes every check (full KLayout DRC included) and the
-gate-level suite passes, pass-through included. LVS and antenna pass; IR drop
-worst 0.15 mV; detailed routing is clean after 6 iterations. Timing at
-16.667 ns: worst setup slack 1.59 ns (slow corner; 7.09 ns typical), worst
-hold slack 0.12 ns (fast), no violations. 20 510 standard cells, 39.4% of the
-tile used (28.4% by cells). Also verified on an FPGA (`fpga/`, Nexys A7 at
-60 MHz, 2.60 ns slack in Vivado).
+**Status: hardened with both SRAMs at 60 MHz (6 Dec 2026, commit 25a591c, on
+Actions), CAN lane additions included.** Precheck passes every check (full
+KLayout DRC included). LVS and antenna pass; detailed routing is clean.
+Timing at 16.667 ns: worst setup slack 3.39 ns (slow corner; 8.23 ns
+typical), worst hold slack 0.10 ns (fast), no violations. 20 907 standard
+cells, 39.9% of the tile used. The gate-level suite's JTAG tests failed on a
+model check that was stricter than JTAG (see below), fixed in the model.
+Also verified on an FPGA (`fpga/`, Nexys A7 at 60 MHz, 2.60 ns slack in
+Vivado, before the CAN additions).
 
-Setup slack history: 3.08 ns (4 Dec, 3d31a72) then 1.13 ns with pass-through
+Gate-level note (6 Dec): the JTAG target model flagged any TMS/TDI change
+while TCK was high. The probe changes TDI in the same rule that lowers TCK,
+and in the netlist the two outputs need not switch in the same instant; the RTL
+switches both at once. JTAG samples on the rising edge, so the model now
+checks setup before it and hold (100 ns) after it instead.
+
+Setup slack history: 3.08 ns (4 Dec, 3d31a72), 1.13 ns with pass-through
 (0245148), where the worst path ran from the lane's CRC width through a
-shift and a variable bit select: those are now registers (856c10c). The
-worst path now runs from the host port's state through rule selection to the
+shift and a variable bit select: those are now registers (856c10c), 1.59 ns,
+then 3.39 ns (25a591c, the same RTL apart from the CAN lane additions: a
+different placement). At 856c10c the worst path ran from the host port's state through rule selection to the
 action register: `fire` and `fire_idx` load all 49 action bits, and the
 placement repair buffers that fanout as a chain of 13 `buf_1` (about 5 ns).
 Slack moves by 1 to 2 ns between placements of the same netlist.
@@ -25,13 +33,13 @@ does) and `PL_TIMING_DRIVEN` fixed it, both before global routing.
 
 Left over, none of which fails the flow or the precheck:
 
-- **Max slew, 44 pins at the slow corner (59 on 4 Dec), all SRAM inputs** (no
+- **Max slew, 42 pins at the slow corner (44 on 5 Dec, 59 on 4 Dec), all SRAM inputs** (no
   standard cell left): 40 on the frame buffer's `A_BM`, 4 on `A_DIN`; on 4 Dec
   the worst was 0.98 ns against the macro's 0.595 ns limit, so the macro's
   timing there is extrapolated.
   Each byte-enable of the frame buffer's bit mask drives 8 mask pins spread
   across the macro.
-- Max cap: 15 pins (9 on 4 Dec), mostly the rule memory's own `A_DOUT` outputs
+- Max cap: 11 pins (15 on 5 Dec, 9 on 4 Dec), mostly the rule memory's own `A_DOUT` outputs
   (0.075 pF against 0.064 on 4 Dec).
 
 ## What is ready
