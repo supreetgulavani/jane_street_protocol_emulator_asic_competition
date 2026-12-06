@@ -399,12 +399,12 @@ class _Compiler:
         """lane code nrz|nrzi|manchester rate <f> [stuff ones|equal <n>]
         [order lsb|msb] [tx <pin> [<pin>]] [rx <pin>] [crc <w> poly <x>
         [init <x>] [residue <x>] [reflect] [invert]] [sync <x>]
-        [end none|usb|hold]   (docs/lane.md)"""
+        [end none|usb|hold] [first <n>] [check] [frame can]   (docs/lane.md)"""
         if self.lane is not None:
             self.err("only one 'lane' line per program")
         L = dict(code=None, rate=None, stuff=0, stuff_n=0, lsb=1, tx=[], rx=None,
                  crc_w=0, poly=0, init=0, residue=0, refl=0, inv=0, sync=None, end=0,
-                 skip_tx=0, skip_rx=0)
+                 skip_tx=0, skip_rx=0, first=0, check=0, can=0)
         i = 0
 
         def take(what):
@@ -470,6 +470,17 @@ class _Compiler:
                 L["inv"] = 1
             elif t == "sync":
                 L["sync"] = num(take("sync"), "sync byte") & 0xFF
+            elif t == "first":
+                L["first"] = num(take("first"), "first-byte bits")
+                if not 1 <= L["first"] <= 8:
+                    self.err("lane: first is 1 to 8 bits")
+                L["first"] &= 7                          # 8 is a whole byte: 0
+            elif t == "check":
+                L["check"] = 1
+            elif t == "frame":
+                if take("frame") != "can":
+                    self.err("lane: frame can is the only frame kind")
+                L["can"] = 1
             elif t == "end":
                 e = take("end")
                 ends = {"none": I.LE_NONE, "usb": I.LE_USB, "hold": I.LE_HOLD}
@@ -1298,7 +1309,8 @@ class _Compiler:
                 (I.CSR_CRC_POLY, L["poly"]), (I.CSR_CRC_INIT, L["init"]),
                 (I.CSR_CRC_RESIDUE, L["residue"]),
                 (I.CSR_LANE_SYNC, ((0x100 | L["sync"]) if L["sync"] is not None else 0)
-                 | (L["skip_tx"] << 9) | (L["skip_rx"] << 13))]
+                 | (L["skip_tx"] << 9) | (L["skip_rx"] << 13)
+                 | (L["first"] << 16) | (L["check"] << 19) | (L["can"] << 20))]
         img.warnings = self.warnings
         img.timing = self.timing
         return img

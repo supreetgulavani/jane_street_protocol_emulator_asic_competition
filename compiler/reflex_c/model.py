@@ -644,7 +644,7 @@ class Model:
             elif waddr == I.CSR_CRC_RESIDUE:
                 s.crc_residue = wdata
             elif waddr == I.CSR_LANE_SYNC:
-                s.lane_sync = wdata & 0xFFFF
+                s.lane_sync = wdata & 0x1FFFFF
             elif waddr == I.CSR_START:
                 s.start = wdata & 0x3F
             elif waddr == I.CSR_PASS:
@@ -776,9 +776,10 @@ M32 = 0xFFFFFFFF
 class Lane:
     TX_REGS = ("tx_on", "crc_app", "half", "cur", "lvl", "se0", "lastb", "spend",
                "sbit", "runb", "ein", "tph", "tcnt", "sh", "nb", "run", "ei",
-               "cleft", "tcrc", "tskip")
+               "cleft", "tcrc", "tskip", "tfst")
     RX_REGS = ("rx_on", "rwait", "rprev", "rsync", "msync", "mmid", "rrunb", "rcnt",
-               "rsh", "hs", "mg", "rnb", "rrun", "rcrc", "rskip")
+               "rsh", "hs", "mg", "rnb", "rrun", "rcrc", "rskip",
+               "rfst", "rph", "rbc", "rleft")
 
     def __init__(self):
         for r in self.TX_REGS + self.RX_REGS:
@@ -805,6 +806,8 @@ class Lane:
         cw, crefl, cinv = (cfg >> 24) & 63, (cfg >> 30) & 1, (cfg >> 31) & 1
         cw5 = cw & 31
         cmask = M32 if cw >= 32 else (1 << cw) - 1
+        fb, chk, canf = (sync >> 16) & 7, (sync >> 19) & 1, (sync >> 20) & 1
+        x = (pin_lvl >> rxpin) & 1 if rxpin < 13 else 0
         per1 = 0 if period == 0 else period - 1
         op_tx = exec_ and op in (I.L_TX, I.L_TX_CRC)
         op_abort = exec_ and op == I.L_ABORT
@@ -828,7 +831,7 @@ class Lane:
             b_tskip = (sync >> 9) & 15
             n["tskip"] = b_tskip
             n.update(tx_on=1, crc_app=b_crc_app, ein=0, se0=0, half=0, spend=0, runb=0,
-                     run=0, tph=0, nb=0, tcrc=b_tcrc, lvl=1, lastb=0)
+                     run=0, tph=0, nb=0, tcrc=b_tcrc, lvl=1, lastb=0, tfst=1)
         take = op_tx or (L.tx_on and L.tcnt == 0)
         if take and not op_tx and code == I.LC_MAN and not L.half and not L.ein:
             n.update(half=1, lvl=L.cur, tcnt=per1)
@@ -845,6 +848,11 @@ class Lane:
                     else:
                         tx_pop = 1
                         byte_v, last_v, bits_v = tx_head & 0xFF, (tx_head >> 8) & 1, 8
+                        if n["tfst"] and fb:
+                            bits_v = fb
+                            if not lsb:
+                                byte_v = (byte_v << (8 - fb)) & 0xFF
+                        n["tfst"] = 0
                 else:
                     byte_v, last_v, bits_v = L.sh, b_lastb, b_nb
                 if bits_v:
@@ -893,6 +901,8 @@ class Lane:
                     n["lvl"] = bit_v
         elif L.tx_on:
             n["tcnt"] = (L.tcnt - 1) & 0xFFFF
+            if chk and L.tcnt == (period >> 1) and x != L.lvl:
+                n["tx_on"], t_err = 0, 1
         if op_abort or init:
             n.update(tx_on=0, se0=0)
             t_done = t_err = tx_pop = 0
@@ -902,8 +912,9 @@ class Lane:
         r_byte = r_end = r_err = 0
         raw_v = raw_ok = d_v = d_ok = 0
         rx_push, rx_byte = 0, 0
-        x = (pin_lvl >> rxpin) & 1 if rxpin < 13 else 0
         edge_x = x ^ L.xq
+        r_fnb = 0 if fb == 0 else 8 - fb
+        r_crcb = 0
         half_c = 0xFF if (period >> 8) else period & 0xFF
         long_th = (half_c + (half_c >> 1)) & 0xFF
         end_th = 0xFE if long_th > 84 else (2 * long_th) & 0xFF
@@ -912,6 +923,7 @@ class Lane:
             m.update(rx_on=1, rwait=1, rprev=x, rsync=0 if (sync >> 8) & 1 else 1,
                      msync=0, mmid=0, rnb=0, rrun=0, rrunb=0, mg=0,
                      rcrc=crc_init & cmask, hs=0, rskip=(sync >> 13) & 7)
+            m.update(rnb=r_fnb, rsh=0, rfst=1, rph=0, rbc=0)
         elif L.rx_on:
             if code == I.LC_MAN:
                 m["mg"] = L.mg if L.mg == 0xFF else L.mg + 1
@@ -970,17 +982,41 @@ class Lane:
                 if not L.rsync:
                     m["hs"] = ((d_v << 7) | (L.hs >> 1)) if lsb else (((L.hs << 1) | d_v) & 0xFF)
                     if m["hs"] == sync & 0xFF:
-                        m["rsync"], m["rnb"], m["rskip"] = 1, 0, (sync >> 13) & 7
+                        m["rsync"], m["rnb"], m["rskip"] = 1, r_fnb, (sync >> 13) & 7
+                        m["rsh"], m["rfst"] = 0, 1
                 else:
                     if L.rskip == 0:
                         m["rcrc"] = self.crc_step(L.rcrc, d_v, crefl, cw5, poly, cmask)
                     m["rsh"] = ((d_v << 7) | (L.rsh >> 1)) if lsb else (((L.rsh << 1) | d_v) & 0xFF)
                     m["rnb"] = (L.rnb + 1) & 15
+                    if canf and L.rph == 1:
+                        r_crcb = 1 if L.rleft <= cw else 0
+                        m["rleft"] = (L.rleft - 1) & 0x7F
+                        if L.rleft == 1:
+                            if m["rrun"] == sn:
+                                m["rph"] = 2
+                            else:
+                                m["rx_on"], r_end = 0, 1
                     if L.rnb == 7:
                         m["rnb"] = 0
-                        rx_push, rx_byte, r_byte = 1, m["rsh"], 1
+                        sh = m["rsh"]
+                        rx_byte = (sh >> r_fnb) if (lsb and L.rfst and fb) else sh
+                        m["rfst"] = 0
+                        if not r_crcb:
+                            rx_push, r_byte = 1, 1
                         if L.rskip:
                             m["rskip"] = L.rskip - 1
+                        if canf and L.rph == 0:
+                            m["rbc"] = (L.rbc + 1) & 3
+                            if L.rbc == 2:
+                                dlc = min(sh & 15, 8)
+                                if (sh >> 5) & 1:
+                                    m["rx_on"], r_err = 0, 1
+                                else:
+                                    m["rph"] = 1
+                                    m["rleft"] = ((0 if (sh >> 6) & 1 else dlc * 8) + cw) & 0x7F
+            if canf and L.rph == 2 and raw_ok:
+                m["rx_on"], r_end = 0, 1
         if op_rx_stop or init:
             m["rx_on"] = 0
             rx_push = r_byte = r_end = r_err = 0

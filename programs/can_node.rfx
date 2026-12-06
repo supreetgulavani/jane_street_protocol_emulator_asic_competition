@@ -1,0 +1,87 @@
+# CAN 2.0A node, 500 kbit/s: sends and receives standard (11-bit ID) data and
+# remote frames, takes part in arbitration, acknowledges what it receives.
+# The serial lane does every bit (NRZ, a complement stuff bit after 5 equal
+# bits, CRC15); the rules do the bus states, the ACK slot and the retries.
+#
+#   frame bytes (send and receive): the 19 bits from SOF to DLC in 3 bytes,
+#   right-aligned, then the data bytes:
+#       byte 0 = ID[10:9]  (SOF, always 0, is bit 2)
+#       byte 1 = ID[8:1]
+#       byte 2 = ID[0] RTR IDE(0) r0(0) DLC[3:0]
+#   send:    the host writes the frame bytes into the frame buffer at 0x000,
+#            sets FRAME's length (3 + data bytes) and writes GO. REFLEX waits
+#            for an idle bus and sends; losing arbitration, it receives the
+#            winner's frame and tries again by itself. EVT when the frame was
+#            sent; ERROR too if no node acknowledged it.
+#   receive: every frame on the bus goes to the RX FIFO (3 + data bytes),
+#            REFLEX's own as well, so the host sees the bus in order. A good
+#            CRC is acknowledged; EVT after the ACK slot. A bad CRC: ERROR and
+#            EVT, no ACK. Extended (29-bit) frames are not received: the lane
+#            stops at the IDE bit and REFLEX waits for the bus to go idle.
+#
+# Error frames, error counters and overload frames are not generated: the
+# host sees ERROR and decides. Wire: one open-drain line (CAN_TX and CAN_RX
+# of a transceiver joined, or a bare wired-AND bus as in the tests).
+
+clock 60MHz
+const T_IDLE = 21us             # 10.5 recessive bits: the bus is idle
+const T_ACK  = 3us              # 1.5 bits: from the CRC's last bit to the ACK slot
+const T_BIT  = 2us
+const T_HALF = 1us
+const FRAME  = slot 0x000 len 11
+
+pin can = uio[0] open-drain idle z
+lane code nrz rate 500kHz stuff equal 5 order msb tx can rx can crc 15 poly 0x4599 init 0 residue 0 first 3 check frame can
+
+state START:
+  on always: timer A = T_IDLE -> IDLE
+
+# wait for an idle bus, then arm the receiver; _P: a frame waits to be sent
+state IDLE:
+  on can low: timer A = T_IDLE -> IDLE
+  on timer A: lane rx -> LISTEN
+  on host_go: -> IDLE_P
+state IDLE_P:
+  on can low: timer A = T_IDLE -> IDLE_P
+  on timer A: lane rx -> LISTEN_P
+state LISTEN:
+  on can low: -> RECV            # a start of frame: the lane is receiving it
+  on host_go: lane tx_crc from FRAME -> SEND
+state LISTEN_P:
+  on can low: -> RECV_P
+  on always: lane tx_crc from FRAME -> SEND
+
+# send: the lane receives its own frame as it goes
+state SEND:
+  on lane error: -> RECV_P       # lost arbitration (or a bit error): receive, retry
+  on lane done: timer A = T_ACK -> T_ACKCHK
+state T_ACKCHK:                  # the middle of the ACK slot
+  on timer A if can low: timer A = T_HALF -> T_DONE
+  on timer A: error; timer A = T_HALF -> T_DONE
+state T_DONE:
+  on timer A: event; timer A = T_IDLE -> IDLE
+
+# receive
+state RECV:
+  on host_go: -> RECV_P
+  on lane end: -> R_CRC
+  on lane error: timer A = T_IDLE -> IDLE        # extended frame or stuff error
+state R_CRC:
+  on crc ok: timer A = T_ACK -> R_ACK
+  on crc bad: error; event; timer A = T_IDLE -> IDLE
+state R_ACK:
+  on host_go: -> R_ACK_P
+  on timer A: drive can 0; timer A = T_BIT -> R_ACKED
+state R_ACKED:
+  on host_go: -> R_ACKED_P
+  on timer A: release can; event; timer A = T_IDLE -> IDLE
+state RECV_P:
+  on lane end: -> R_CRC_P
+  on lane error: timer A = T_IDLE -> IDLE_P
+state R_CRC_P:
+  on crc ok: timer A = T_ACK -> R_ACK_P
+  on crc bad: error; event; timer A = T_IDLE -> IDLE_P
+state R_ACK_P:
+  on timer A: drive can 0; timer A = T_BIT -> R_ACKED_P
+state R_ACKED_P:
+  on timer A: release can; event; timer A = T_IDLE -> IDLE_P

@@ -43,7 +43,7 @@ module reflex_host (
     output logic [31:0] crc_poly,
     output logic [31:0] crc_init,
     output logic [31:0] crc_residue,
-    output logic [15:0] lane_sync,
+    output logic [20:0] lane_sync,
     input  wire  [31:0] crc_value,
 
     // frame buffer (reflex_frame owns its registers; the host decodes them)
@@ -294,7 +294,7 @@ if (!rst_n) begin
 	crc_poly      <= 32'd0;
 	crc_init      <= 32'd0;
 	crc_residue   <= 32'd0;
-	lane_sync     <= 16'd0;
+	lane_sync     <= 21'd0;
 	start_state   <= 6'd0;
 	pass_cfg      <= 32'd0;
 	err           <= 5'd0;
@@ -349,7 +349,7 @@ end else begin
 		CSR_CRC_POLY:    crc_poly    <= wdata;
 		CSR_CRC_INIT:    crc_init    <= wdata;
 		CSR_CRC_RESIDUE: crc_residue <= wdata;
-		CSR_LANE_SYNC:   lane_sync   <= wdata[15:0];
+		CSR_LANE_SYNC:   lane_sync   <= wdata[20:0];
 		CSR_START:       start_state <= wdata[5:0];
 		CSR_PASS:        pass_cfg    <= wdata & 32'h01FF_01FF;
 		default: ;
@@ -386,7 +386,7 @@ case (raddr)
 	CSR_CRC_POLY:   rdata = crc_poly;
 	CSR_CRC_INIT:   rdata = crc_init;
 	CSR_CRC_RESIDUE: rdata = crc_residue;
-	CSR_LANE_SYNC:  rdata = {16'd0, lane_sync};
+	CSR_LANE_SYNC:  rdata = {11'd0, lane_sync};
 	CSR_CRC_VALUE:  rdata = crc_value;
 	CSR_FBUF_ADDR:  rdata = {21'd0, fb_hptr};
 	CSR_FBUF_DATA:  rdata = {24'd0, fb_hdata};

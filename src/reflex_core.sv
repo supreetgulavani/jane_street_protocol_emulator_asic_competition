@@ -98,7 +98,7 @@ logic        cntz, mtch, txne, tx_last;
 // serial lane
 logic [31:0] lane_cfg, crc_poly, crc_init, crc_residue, crc_value;
 logic [15:0] lane_period;
-logic [15:0] lane_sync;
+logic [20:0] lane_sync;
 logic        lane_pop, lane_push, lane_own_p, lane_own_n, lane_lvl_p, lane_lvl_n;
 logic [7:0]  lane_byte;
 logic [8:0]  tx_head;
@@ -186,7 +186,7 @@ assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
 		rx_pop, cfg_filter, lane_cfg, lane_period, crc_poly, crc_init, crc_residue,
 		lane_sync, fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx,
-		fb_wdata, start_state, pass_cfg} = f_host[407:0];
+		fb_wdata, start_state, pass_cfg} = f_host[412:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,

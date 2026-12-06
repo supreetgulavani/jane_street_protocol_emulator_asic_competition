@@ -127,7 +127,7 @@ Registers (15 and 16 are the stream commands):
 | 17 | LANE_CFG | [1:0] code (0 NRZ, 1 NRZI, 2 Manchester), [3:2] stuffing (0 none, 1 a 0 after N ones, 2 the complement after N equal bits), [6:4] N, [7] LSB first, [11:8] TX channel p, [15:12] TX channel n (driven inverted), [16] p on, [17] n on, [21:18] RX pin, [23:22] end (0 none, 1 USB SE0 SE0 J, 2 six slots at 1), [29:24] CRC width, [30] CRC reflected, [31] CRC sent inverted |
 | 18 | LANE_BIT | [15:0] cycles per bit (per half-bit in Manchester) |
 | 19, 20, 21 | CRC_POLY, CRC_INIT, CRC_RESIDUE | 32 bits each |
-| 22 | LANE_SYNC | [7:0] sync byte, [8] RX hunts for it, [12:9] TX and [15:13] RX bytes at the start not covered by the CRC |
+| 22 | LANE_SYNC | [7:0] sync byte, [8] RX hunts for it, [12:9] TX and [15:13] RX bytes at the start not covered by the CRC, [18:16] bits in a frame's first byte (0: 8), [19] TX check, [20] RX ends after a CAN frame (see CAN below) |
 | 23 | CRC_VALUE | read: the RX CRC |
 | 24 | FBUF_ADDR | [10:0] host pointer into the frame buffer |
 | 25 | FBUF_DATA | write: mem[ptr++] ← [7:0]; read: mem[ptr], then ptr++ |
@@ -164,8 +164,22 @@ simulator in a zero-time loop.
   the host in the loop. With REFLEX plugged straight into a host port it is
   the only device on its bus, so no address filtering is needed. The host handles enumeration at its own pace,
   because the USB host retries on NAK.
-- **CAN:** NRZ, open drain, CRC15, stuffing after 5 equal bits; arbitration
-  by comparing the pin with the bit just sent (a rule with a qualifier).
+- **CAN:** NRZ, open drain, CRC15, stuffing after 5 equal bits. Built
+  (6 Dec 2026) as `programs/can_node.rfx`; it needed three lane additions,
+  because a CAN frame is not whole bytes (SOF to DLC is 19 bits, the CRC 15)
+  and only the lane knows which bit it is sending:
+  - `first 3` (LANE_SYNC[18:16]): a frame's first byte has 3 bits, its low
+    3 in send order (TX); RX gives the first byte the same way, right-aligned.
+    The rest of the header (ID, RTR, IDE, r0, DLC) is then 2 whole bytes.
+  - `check` (LANE_SYNC[19]): at the middle of every bit sent the RX pin must
+    show the level sent; if not, TX stops and raises the lane error event.
+    Reading 0 after sending a recessive 1 is lost arbitration; the RX side
+    goes on receiving the winner's frame.
+  - `frame can` (LANE_SYNC[20]): RX takes the DLC from the third byte (none
+    for a remote frame, at most 8), counts the data and CRC bits, and raises
+    `lane end` at the sample point of the last CRC bit, or of the stuff bit
+    after it; the rules time the ACK slot from there. The CRC bits are not
+    stored. An extended frame (IDE 1) stops RX with the lane error event.
 
 ## Verification
 

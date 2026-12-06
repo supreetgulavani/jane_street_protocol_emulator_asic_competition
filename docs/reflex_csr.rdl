@@ -48,7 +48,7 @@ addrmap reflex_csr {
     reg { field {} poly[31:0] = 0; } CRC_POLY @ 0x4C;
     reg { field {} init[31:0] = 0; } CRC_INIT @ 0x50;
     reg { field {} residue[31:0] = 0; } CRC_RESIDUE @ 0x54;
-    reg { field {} sync[15:0] = 0; } LANE_SYNC @ 0x58;
+    reg { field {} sync[20:0] = 0; } LANE_SYNC @ 0x58;
     reg { default sw = r; default hw = w; field {} crc[31:0]; } CRC_VALUE @ 0x5C;
 
     // frame buffer (docs/lane.md)

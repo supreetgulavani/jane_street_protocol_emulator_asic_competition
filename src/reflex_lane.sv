@@ -26,9 +26,13 @@ module reflex_lane (
     input  wire  [31:0] poly,         // CRC polynomial (reflected when cfg.crc_refl)
     input  wire  [31:0] crc_init,     // CRC start value
     input  wire  [31:0] residue,      // RX: CRC value after a good frame
-    input  wire  [15:0] sync,         // [8] RX hunts for sync byte [7:0] first;
+    input  wire  [20:0] sync,         // [8] RX hunts for sync byte [7:0] first;
                                       // [12:9] TX, [15:13] RX: bytes at the start
-                                      // of a frame that the CRC does not cover
+                                      // of a frame that the CRC does not cover;
+                                      // [18:16] bits in a frame's first byte (0: 8);
+                                      // [19] TX check: the line must equal the bit
+                                      // sent at mid-bit; [20] RX ends after a CAN
+                                      // frame (length from the DLC)
 
     // operation of the executing rule
     input  wire         exec,
@@ -75,6 +79,11 @@ logic [2:0] sn;
 logic       lsb, pen, nen, crefl, cinv;
 logic [3:0] rxpin;
 logic [5:0] cw;
+logic [2:0] fb;                    // bits in the first byte of a frame, 0 = 8
+logic       chk, canf;
+assign fb    = sync[18:16];
+assign chk   = sync[19];
+assign canf  = sync[20];
 assign code  = cfg[1:0];
 assign smode = cfg[3:2];
 assign sn    = cfg[6:4];
@@ -130,9 +139,14 @@ assign op_rx_stop   = exec & (op == L_RX_STOP);
 assign op_crc_reset = exec & (op == L_CRC_RESET);
 
 // =================================================================== TX
+// x: the RX pin, also what the TX check reads back
+logic        x, edge_x, xq;
+assign x      = (rxpin < 4'd13) ? pin_lvl[rxpin] : 1'b0;
+assign edge_x = x ^ xq;
+
 // One "slot" is one bit (one half-bit in Manchester, one end-pattern step).
 // A slot lasts 'period' cycles; at its end the next slot starts.
-logic        tx_on, crc_app, half, cur, lvl, se0, lastb, spend, sbit, runb, ein;
+logic        tx_on, crc_app, half, cur, lvl, se0, lastb, spend, sbit, runb, ein, tfst;
 logic [1:0]  tph;
 logic [15:0] tcnt;
 logic [7:0]  sh;
@@ -144,7 +158,7 @@ logic [3:0]  tskip;
 
 // next values
 logic        n_tx_on, n_crc_app, n_half, n_cur, n_lvl, n_se0, n_lastb, n_spend,
-             n_sbit, n_runb, n_ein;
+             n_sbit, n_runb, n_ein, n_tfst;
 logic [1:0]  n_tph;
 logic [15:0] n_tcnt;
 logic [7:0]  n_sh;
@@ -175,6 +189,7 @@ always_comb begin
 	n_sbit  = sbit;   n_runb    = runb;    n_ein   = ein;   n_tph   = tph;
 	n_tcnt  = tcnt;   n_sh      = sh;      n_nb    = nb;    n_run   = run;
 	n_ei    = ei;     n_cleft   = cleft;   n_tcrc  = tcrc;  n_tskip = tskip;
+	n_tfst  = tfst;
 	t_done  = 1'b0;   t_err     = 1'b0;    tx_pop  = 1'b0;
 	bit_v   = 1'b0;   have_bit  = 1'b0;    is_stuff = 1'b0; last_v = 1'b0;
 	byte_v  = 8'd0;   bits_v    = 4'd0;    cv      = 32'd0;
@@ -193,6 +208,7 @@ always_comb begin
 		n_tx_on = 1'b1; n_crc_app = b_crc_app; n_ein = 1'b0; n_se0 = 1'b0;
 		n_half = 1'b0; n_spend = 1'b0; n_runb = 1'b0; n_run = 3'd0;
 		n_tph = P_DATA; n_nb = 4'd0; n_tcrc = b_tcrc; n_lvl = 1'b1; n_lastb = 1'b0;
+		n_tfst = 1'b1;
 	end
 
 	// a slot ends (or a start begins the first one). A Manchester first half
@@ -217,6 +233,12 @@ always_comb begin
 				end else begin
 					tx_pop = 1'b1;
 					byte_v = tx_head[7:0]; last_v = tx_head[8]; bits_v = 4'd8;
+					// a short first byte: its low fb bits, in send order
+					if (n_tfst && fb != 3'd0) begin
+						bits_v = {1'b0, fb};
+						if (!lsb) byte_v = tx_head[7:0] << (4'd8 - {1'b0, fb});
+					end
+					n_tfst = 1'b0;
 				end
 			end else begin
 				byte_v = sh; last_v = b_lastb; bits_v = b_nb;
@@ -274,6 +296,11 @@ always_comb begin
 		end
 	end else if (tx_on) begin
 		n_tcnt = tcnt - 16'd1;
+		// TX check (NRZ): at mid-bit the line must be what is sent; a
+		// recessive 1 read as 0 is lost arbitration. Stop, error event.
+		if (chk && tcnt == {1'b0, period[15:1]} && x != lvl) begin
+			n_tx_on = 1'b0; t_err = 1'b1;
+		end
 	end
 
 	if (op_abort || init) begin
@@ -287,12 +314,13 @@ always_ff @(posedge clk) begin
 		se0 <= 1'b0; lastb <= 1'b0; spend <= 1'b0; sbit <= 1'b0; runb <= 1'b0;
 		ein <= 1'b0; tph <= P_DATA; tcnt <= 16'd0; sh <= 8'd0; nb <= 4'd0;
 		run <= 3'd0; ei <= 3'd0; cleft <= 6'd0; tcrc <= 32'd0; tskip <= 4'd0;
+		tfst <= 1'b0;
 	end else begin
 		tx_on <= n_tx_on; crc_app <= n_crc_app; half <= n_half; cur <= n_cur;
 		lvl <= n_lvl; se0 <= n_se0; lastb <= n_lastb; spend <= n_spend;
 		sbit <= n_sbit; runb <= n_runb; ein <= n_ein; tph <= n_tph;
 		tcnt <= n_tcnt; sh <= n_sh; nb <= n_nb; run <= n_run; ei <= n_ei;
-		cleft <= n_cleft; tcrc <= n_tcrc; tskip <= n_tskip;
+		cleft <= n_cleft; tcrc <= n_tcrc; tskip <= n_tskip; tfst <= n_tfst;
 	end
 end
 
@@ -302,7 +330,7 @@ assign lvl_p = ~se0 & lvl;
 assign lvl_n = ~se0 & ~lvl;
 
 // =================================================================== RX
-logic        rx_on, rwait, xq, rprev, rsync, msync, mmid;
+logic        rx_on, rwait, rprev, rsync, msync, mmid;
 logic [15:0] rcnt;
 logic [7:0]  rsh, hs;
 logic [3:0]  rnb;
@@ -311,11 +339,20 @@ logic        rrunb;
 logic [7:0]  mg;               // cycles since the last edge (Manchester)
 logic [31:0] rcrc;
 logic [2:0]  rskip;
+// CAN frame end (sync[20]): rbc counts the header bytes; after the third
+// (ID0 RTR IDE r0 DLC) rleft counts the data and CRC bits still to come;
+// rph 0 header, 1 data and CRC, 2 a stuff bit after the CRC still to come.
+// rfst: the next byte pushed is the first (short when fb != 0).
+logic        rfst;
+logic [1:0]  rph, rbc;
+logic [6:0]  rleft;
 
-logic        x, edge_x;
-assign x      = (rxpin < 4'd13) ? pin_lvl[rxpin] : 1'b0;
-assign edge_x = x ^ xq;
-
+logic        n_rfst;
+logic [1:0]  n_rph, n_rbc;
+logic [6:0]  n_rleft;
+logic [3:0]  r_fnb;            // where the bit count of a frame's first byte starts
+logic [3:0]  r_dlc;
+logic        r_crcb;           // the bit just received is a CRC bit (CAN)
 logic        n_rx_on, n_rwait, n_rprev, n_rsync, n_msync, n_mmid, n_rrunb;
 logic [15:0] n_rcnt;
 logic [7:0]  n_rsh, n_hs, n_mg;
@@ -331,6 +368,9 @@ always_comb begin
 	n_msync = msync; n_mmid  = mmid;  n_rrunb = rrunb; n_rcnt  = rcnt;
 	n_rsh   = rsh;   n_hs    = hs;    n_mg    = mg;    n_rnb   = rnb;
 	n_rrun  = rrun;  n_rcrc  = rcrc;  n_rskip = rskip;
+	n_rfst  = rfst;  n_rph   = rph;   n_rbc   = rbc;   n_rleft = rleft;
+	r_fnb   = (fb == 3'd0) ? 4'd0 : 4'd8 - {1'b0, fb};
+	r_dlc   = 4'd0;  r_crcb  = 1'b0;
 	r_byte  = 1'b0;  r_end   = 1'b0;  r_err   = 1'b0;
 	raw_v   = 1'b0;  raw_ok  = 1'b0;  d_v     = 1'b0;  d_ok    = 1'b0;
 	rx_push = 1'b0;  rx_byte = 8'd0;
@@ -344,6 +384,7 @@ always_comb begin
 		n_msync = 1'b0; n_mmid = 1'b0; n_rnb = 4'd0; n_rrun = 3'd0;
 		n_rrunb = 1'b0; n_mg = 8'd0; n_rcrc = crc_init & cmask; n_hs = 8'd0;
 		n_rskip = sync[15:13];
+		n_rnb = r_fnb; n_rsh = 8'd0; n_rfst = 1'b1; n_rph = 2'd0; n_rbc = 2'd0;
 	end else if (rx_on) begin
 		if (code == C_MAN) begin
 			// Manchester: classify the spacing of edges
@@ -407,16 +448,47 @@ always_comb begin
 		if (d_ok) begin
 			if (!rsync) begin
 				n_hs = lsb ? {d_v, hs[7:1]} : {hs[6:0], d_v};
-				if (n_hs == sync[7:0]) begin n_rsync = 1'b1; n_rnb = 4'd0; n_rskip = sync[15:13]; end
+				if (n_hs == sync[7:0]) begin
+					n_rsync = 1'b1; n_rnb = r_fnb; n_rskip = sync[15:13];
+					n_rsh = 8'd0; n_rfst = 1'b1;
+				end
 			end else begin
 				if (rskip == 3'd0) n_rcrc = crc_step_rx(rcrc, d_v, crefl, ctop, poly, cmask);
 				n_rsh  = lsb ? {d_v, rsh[7:1]} : {rsh[6:0], d_v};
 				n_rnb  = rnb + 4'd1;
+				if (canf && rph == 2'd1) begin
+					r_crcb  = (rleft <= {1'b0, cw});
+					n_rleft = rleft - 7'd1;
+					if (rleft == 7'd1) begin
+						if (n_rrun == sn) n_rph = 2'd2;          // a stuff bit follows
+						else begin n_rx_on = 1'b0; r_end = 1'b1; end
+					end
+				end
 				if (rnb == 4'd7) begin
-					n_rnb = 4'd0; rx_push = 1'b1; rx_byte = n_rsh; r_byte = 1'b1;
+					n_rnb = 4'd0;
+					// a short first byte, LSB first, arrives in the top bits
+					rx_byte = (lsb && rfst && fb != 3'd0) ? (n_rsh >> r_fnb) : n_rsh;
+					n_rfst = 1'b0;
+					if (!r_crcb) begin rx_push = 1'b1; r_byte = 1'b1; end
 					if (rskip != 3'd0) n_rskip = rskip - 3'd1;
+					if (canf && rph == 2'd0) begin
+						n_rbc = rbc + 2'd1;
+						if (rbc == 2'd2) begin                  // ID0 RTR IDE r0 DLC
+							r_dlc = (n_rsh[3:0] > 4'd8) ? 4'd8 : n_rsh[3:0];
+							if (n_rsh[5]) begin                  // extended frame
+								n_rx_on = 1'b0; r_err = 1'b1;
+							end else begin
+								n_rph   = 2'd1;
+								n_rleft = (n_rsh[6] ? 7'd0 : {r_dlc[3:0], 3'd0}) + {1'b0, cw};
+							end
+						end
+					end
 				end
 			end
+		end
+		// the stuff bit after the CRC: the frame is over
+		if (canf && rph == 2'd2 && raw_ok) begin
+			n_rx_on = 1'b0; r_end = 1'b1;
 		end
 	end
 
@@ -431,12 +503,14 @@ always_ff @(posedge clk) begin
 		rx_on <= 1'b0; rwait <= 1'b0; xq <= 1'b0; rprev <= 1'b0; rsync <= 1'b0;
 		msync <= 1'b0; mmid <= 1'b0; rrunb <= 1'b0; rcnt <= 16'd0; rsh <= 8'd0;
 		hs <= 8'd0; mg <= 8'd0; rnb <= 4'd0; rrun <= 3'd0; rcrc <= 32'd0; rskip <= 3'd0;
+		rfst <= 1'b0; rph <= 2'd0; rbc <= 2'd0; rleft <= 7'd0;
 	end else begin
 		xq <= x;
 		rx_on <= n_rx_on; rwait <= n_rwait; rprev <= n_rprev; rsync <= n_rsync;
 		msync <= n_msync; mmid <= n_mmid; rrunb <= n_rrunb; rcnt <= n_rcnt;
 		rsh <= n_rsh; hs <= n_hs; mg <= n_mg; rnb <= n_rnb; rrun <= n_rrun;
 		rcrc <= n_rcrc; rskip <= n_rskip;
+		rfst <= n_rfst; rph <= n_rph; rbc <= n_rbc; rleft <= n_rleft;
 	end
 end
 
