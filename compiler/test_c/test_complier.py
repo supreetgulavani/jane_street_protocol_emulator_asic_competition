@@ -268,6 +268,11 @@ def test_lane_slots():
         r"slot address", header=hdr)
     bad("const X = slot 0x10 len 32\nstate S:\n  on host_go: nop\n",
         r"slot length", header=hdr)
+    # 'ptr = S' on a slot with a length: the hardware takes the address bits
+    img = compile_text(hdr + "state S:\n  on host_go: ptr = ACK -> T\n"
+                       "state T:\n  on always: load_mem -> S\n")
+    assert img.consts[I.unpack(img.words[0])["const_idx"]] == (2 << 11) | 0x700
+    bad("const BIG = 3000\nstate S:\n  on host_go: ptr = BIG\n", r"2048 bytes", header=hdr)
 
 
 def test_call_and_return():

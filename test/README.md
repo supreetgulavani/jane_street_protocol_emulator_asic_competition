@@ -60,6 +60,7 @@ surfer tb.fst
 | `test_uart.py` | UART TX at 3 rates, RX, 3% tolerance, framing error, auto-baud |
 | `test_spi.py` | SPI controller and target, modes 0 to 3, maximum SCLK |
 | `test_lane.py` | serial lane: USB-style (NRZI, stuffing, CRC16, EOP), Ethernet-style (Manchester at 3 cycles per half-bit, SFD hunt, CRC32 FCS) and CAN-style (open drain, equal-bit stuffing, CRC15) frames, each looped back and decoded independently |
+| `test_usb.py` | USB low-speed device: enumeration as a HID keyboard against an independent USB host, key reports, SET_REPORT, bad CRC, lost ACK, minimum inter-packet gap |
 | `test_frame.py` | frame buffer: host access with wrap-around, rule ops, a minimum-size Ethernet frame sent from and received into the buffer |
 | `test_stream.py` | streaming host frames (TX, RX, duplex), `tx_full` on TDO, the `last` tag; SPI controller waiting for `last` with a stalled host; 24 bytes at 3.57 MHz in one frame |
 | `test_i2c.py` | I2C controller (write, read, 100/400 kHz, stretching, NACK, arbitration) and target |

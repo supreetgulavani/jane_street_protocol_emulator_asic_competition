@@ -1,0 +1,162 @@
+# USB low-speed device (1.5 Mbit/s): endpoint 0 (control) and endpoint 1
+# (interrupt IN), e.g. a HID keyboard. The serial lane does every bit (NRZI,
+# a stuff bit after six 1s, SYNC, CRC16, the EOP); the rules decode each
+# token and answer it within the bus turnaround, from packets the host
+# program staged in the frame buffer. The host program runs enumeration at
+# its own pace: until it has staged an answer, IN tokens get NAK and the USB
+# host retries.
+#
+#   frame buffer (the host writes NAK and ACK once, at start):
+#       0x000 TOK   the last token: PID, ADDR[6:0] | ENDP[0] << 7, ENDP[3:1] | CRC5
+#       0x020 SETD  a SETUP's DATA0 packet: PID, 8 bytes, CRC16
+#       0x040 OUTD  an OUT data packet (endpoint 0): PID, data, CRC16
+#       0x060 HSK   the USB host's handshake after IN data
+#       0x700 IN0   endpoint 0 IN packet: 0x80 (SYNC), DATA0/DATA1 PID, data
+#       0x720 IN1   endpoint 1 IN packet, the same
+#       0x740 NAK   0x80 0x5A
+#       0x744 ACK   0x80 0xD2
+#   IN:    the host program writes the data and PID, sets IN0's (IN1's)
+#          length (2 + data bytes), and writes the first byte, 0x80, last:
+#          that byte is the "staged" flag. An IN token is answered with the
+#          packet (CRC16 appended) if staged, NAK if not. When the USB host
+#          ACKs it, the rules write the flag back to 0x00 and report. No
+#          ACK: the packet stays staged and goes again on the retry.
+#   SETUP: DATA0 into SETD, ACK, report. A SETUP also unstages IN0 (it
+#          aborts any control transfer in progress).
+#   OUT:   data into OUTD, ACK, report (always accepted: its length is the
+#          SETUP's wLength; the host program discards a repeated toggle).
+#          A data packet with a bad CRC gets no handshake (the host retries).
+#   report: two bytes into the RX FIFO, then EVT: the token's PID (0x2D
+#          SETUP, 0xE1 OUT, 0x69 IN) and its second byte (bit 7: endpoint
+#          1). A bus reset (SE0 for 2.5 us) reports one byte, 0x00.
+#
+# The address is not checked: plugged straight into a host port, REFLEX is
+# the only device on its wire. No STALL. Wire: dp/dm through 27 ohm series
+# resistors, and 1.5 kohm from dm to 3.3 V (low speed), on the board.
+#
+# PID decode: the lane gives the PID LSB first, so bit 7 is ~PID[3] and
+# bit 6 is ~PID[2]. Tokens: OUT 0xE1 (bit 7 = 1), IN 0x69 (bit 7 = 0,
+# bit 6 = 1), SETUP 0x2D (both 0). MATCH tests bit 7; one shift brings
+# bit 6 there.
+
+clock 60MHz
+bitorder msb
+const TOK     = slot 0x000            # value 0: also the byte that unstages a packet
+const TOK1    = slot 0x001            # the token's second byte
+const SETD    = slot 0x020
+const OUTD    = slot 0x040
+const HSK     = slot 0x060
+const IN0     = slot 0x700 len 2
+const IN1     = slot 0x720 len 2
+const NAK     = slot 0x740 len 2
+const ACK     = slot 0x744 len 2
+const T_GAP   = 1.5MHz * 2            # 2 bit times: from the end of an EOP to our SYNC
+const T_WAIT  = 1.5MHz * 26           # its PID must be in by then: 7.5 bits + SYNC + PID
+const T_RESET = 2.5us                 # SE0 this long is a bus reset (keep-alive is 1.33 us)
+match 0x80 mask 0x80
+
+pin dp = uio[0] push-pull idle z filter
+pin dm = uio[1] push-pull idle z filter
+lane code nrzi rate 1.5MHz stuff ones 6 order lsb tx dm dp rx dm crc 16 poly 0xA001 init 0xFFFF residue 0xB001 reflect invert sync 0x80 skip 2 1 end usb
+
+state START:
+  on always: lane rx into TOK -> IDLE
+
+# ---- wait for a token. SE0 with no packet: keep-alive, or a bus reset
+state IDLE:
+  on lane byte: -> TOKEN
+  on dm low if dp low: lane rx_stop; timer A = T_RESET -> SE0
+state SE0:
+  on dm high: lane rx into TOK -> IDLE
+  on timer A: load TOK -> RESET
+state RESET:
+  on always: store_rx; event -> RESET_W
+state RESET_W:
+  on dm high: lane rx into TOK -> IDLE
+
+# ---- the token: stop at its EOP, decode the PID once the EOP is over
+state TOKEN:
+  on dm low if dp low: lane rx_stop; ptr = TOK -> TOK_J
+state TOK_J:
+  on dm high: load_mem; timer A = T_GAP -> T_PID
+state T_PID:
+  on always if match: lane rx into OUTD -> DATA_W0          # OUT
+  on always: shift 0 -> SETUP_TOK | match -> IN_TOK
+state SETUP_TOK:
+  on always: lane rx into SETD -> S_CLR
+state IN_TOK:
+  on always: load_mem -> IN_EP                               # the token's second byte
+state S_CLR:
+  on always: ptr = IN0 -> S_CLR2
+state S_CLR2:
+  on always: load TOK; store_mem -> DATA_W0
+
+# ---- SETUP and OUT: the data packet, then ACK
+state DATA_W0:
+  on always: timer B = T_WAIT -> DATA_W
+state DATA_W:
+  on lane byte: -> DATA_R
+  on timer B: lane rx into TOK -> IDLE                       # no data packet
+state DATA_R:
+  on dm low if dp low: lane rx_stop -> DATA_E
+state DATA_E:
+  on dm high: timer A = T_GAP -> DATA_C
+state DATA_C:
+  on crc ok if A elapsed: lane tx from ACK -> DATA_ACK
+  on crc bad: lane rx into TOK -> IDLE
+state DATA_ACK:
+  on lane done: call REPORT -> DATA_RA
+state DATA_RA:
+  on always: lane rx into TOK -> IDLE
+
+# ---- IN: the staged packet, or NAK
+state IN_EP:
+  on always if match: ptr = IN1 -> IN1_F
+  on always: ptr = IN0 -> IN0_F
+state IN0_F:
+  on always: load_mem -> IN0_C
+state IN0_C:
+  on timer A if match: lane tx_crc from IN0 -> IN_SENT
+  on timer A: lane tx from NAK -> NAK_SENT
+state IN1_F:
+  on always: load_mem -> IN1_C
+state IN1_C:
+  on timer A if match: lane tx_crc from IN1 -> IN_SENT
+  on timer A: lane tx from NAK -> NAK_SENT
+state NAK_SENT:
+  on lane done: lane rx into TOK -> IDLE
+state IN_SENT:
+  on lane done: lane rx into HSK -> IN_H0
+state IN_H0:
+  on always: timer B = T_WAIT -> IN_H
+state IN_H:
+  on lane byte: -> IN_HB
+  on timer B: lane rx into TOK -> IDLE                       # no ACK: stays staged
+state IN_HB:
+  on dm low if dp low: lane rx_stop; ptr = HSK -> IN_HJ
+state IN_HJ:                     # rearm only at J: armed in SE0, the SE0-to-J
+  on dm high: load_mem -> IN_HC  # edge and a J read as a false SYNC
+state IN_HC:                                                 # ACK 0xD2: bit 7 set
+  on always if match: ptr = TOK1 -> IN_A
+  on always: lane rx into TOK -> IDLE
+state IN_A:
+  on always: load_mem -> IN_A2
+state IN_A2:
+  on always if match: ptr = IN1 -> IN_CLR
+  on always: ptr = IN0 -> IN_CLR
+state IN_CLR:
+  on always: load TOK; store_mem; call REPORT -> IN_RA
+state IN_RA:
+  on always: lane rx into TOK -> IDLE
+
+# ---- report: the token's two bytes into the RX FIFO, EVT
+state REPORT:
+  on always: ptr = TOK -> RP_1
+state RP_1:
+  on always: load_mem -> RP_2
+state RP_2:
+  on always: store_rx -> RP_3
+state RP_3:
+  on always: load_mem -> RP_4
+state RP_4:
+  on always: store_rx; event -> return

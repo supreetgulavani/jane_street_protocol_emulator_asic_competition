@@ -4,8 +4,8 @@
 reference model, the compiler's `lane` line, and `test/test_lane.py` (USB-,
 Ethernet- and CAN-style frames, loopback plus independent decoders). Since
 built: rule-chosen frame-buffer slots, subroutines (the link register) and
-pass-through (`docs/compiler.md`). Still to do: the USB device and 10BASE-T
-programs.
+pass-through (`docs/compiler.md`). The USB device is built (7 Dec 2026,
+`programs/usb_device.rfx`, see below). Still to do: 10BASE-T.
 
 **Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 2 KB, a second
 `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance `u_core.u_frame.u_sram`): a byte write
@@ -157,13 +157,24 @@ simulator in a zero-time loop.
   **Link pulses** (100 ns every 16 ms) are plain rules and timers.
   **RX:** a rule starts RX on carrier; the lane hunts for the SFD, fills the
   buffer, checks the FCS; the rule raises EVT for the host.
-- **USB low-speed device:** each packet is received into a slot
-  (`lane rx into`); on end of packet the rules read the PID with `load_mem`,
-  decode it with `match`, and answer within the turnaround window from a slot
-  the host pre-staged (`lane tx from` ACK, NAK or a DATA packet), all without
-  the host in the loop. With REFLEX plugged straight into a host port it is
-  the only device on its bus, so no address filtering is needed. The host handles enumeration at its own pace,
-  because the USB host retries on NAK.
+- **USB low-speed device:** built (7 Dec 2026) as `programs/usb_device.rfx`,
+  with no lane change: endpoint 0 (control) and endpoint 1 (interrupt IN),
+  enough for a HID keyboard. Each packet is received into a slot
+  (`lane rx into`); the rules end it on SE0 (both lines low: the lane's NRZI
+  receiver has no EOP detection of its own), read the PID with `load_mem`
+  and decode it a bit at a time (bit 7 of the received byte is ~PID[3]; one
+  shift brings ~PID[2] there), and answer 2 bit times after the EOP from a
+  slot the host staged (`lane tx from` ACK or NAK, `lane tx_crc from` a DATA
+  packet), all without the host in the loop. An IN slot's first byte, the
+  SYNC 0x80, doubles as its "staged" flag: the rules send the packet if it
+  is set and NAK if not, and clear it (`store_mem` of 0x00) when the USB host
+  ACKs. Every finished transaction leaves the token's PID and endpoint byte
+  in the RX FIFO for the host, which runs enumeration at its own pace while
+  REFLEX NAKs. With REFLEX plugged straight into a host port it is the only
+  device on its bus, so the address is not checked.
+  Found while testing: the lane must be armed only while the line is J. Armed
+  during an SE0, the SE0-to-J edge and the first J decode as 0 then 1, which
+  the hunt (its register cleared to 0 by `lane rx`) takes for SYNC 0x80.
 - **CAN:** NRZ, open drain, CRC15, stuffing after 5 equal bits. Built
   (6 Dec 2026) as `programs/can_node.rfx`; it needed three lane additions,
   because a CAN frame is not whole bytes (SOF to DLC is 19 bits, the CRC 15)

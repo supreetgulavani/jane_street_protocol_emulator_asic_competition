@@ -245,6 +245,7 @@ class _Compiler:
         self.clock_hz = None
         self.msb_first = True
         self.consts = {}         # name -> (value, line, is_time)
+        self.slot_consts = set() # constants declared as 'slot <addr> [len <n>]'
         self.pins = {}
         self.match = 0
         self.mask = 0
@@ -340,6 +341,8 @@ class _Compiler:
                              + (f" ({m.group(2).strip()} at {self.clock_hz / 1e6:g} MHz)"
                                 if is_time else ""))
                 self.consts[m.group(1)] = (v, n, is_time)
+                if re.match(r"slot\b", m.group(2).strip()):
+                    self.slot_consts.add(m.group(1))
                 if is_time and secs:
                     actual = v / self.clock_hz
                     e = (actual - secs) / secs * 100
@@ -852,6 +855,8 @@ class _Compiler:
         if m := re.fullmatch(r"ptr\s*=\s*(\S+)", a):
             set_once("mem_op", I.M_PTR, "frame buffer operation")
             v = use_const(m.group(1), "ptr")
+            if m.group(1) in self.slot_consts:
+                v &= I.FBUF_SIZE - 1             # a slot: its address (the length is ignored)
             if v >= I.FBUF_SIZE:
                 self.err(f"ptr = {m.group(1)}: the frame buffer has {I.FBUF_SIZE} bytes")
             return
