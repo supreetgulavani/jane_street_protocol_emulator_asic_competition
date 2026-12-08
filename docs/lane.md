@@ -5,7 +5,8 @@ reference model, the compiler's `lane` line, and `test/test_lane.py` (USB-,
 Ethernet- and CAN-style frames, loopback plus independent decoders). Since
 built: rule-chosen frame-buffer slots, subroutines (the link register) and
 pass-through (`docs/compiler.md`). The USB device is built (7 Dec 2026,
-`programs/usb_device.rfx`, see below). Still to do: 10BASE-T.
+`programs/usb_device.rfx`, see below), and 10BASE-T (7 Dec 2026,
+`programs/eth_10baset.rfx`, see below): every stretch goal is now a program.
 
 **Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 2 KB, a second
 `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance `u_core.u_frame.u_sram`): a byte write
@@ -151,12 +152,32 @@ simulator in a zero-time loop.
 
 ## What each protocol then looks like
 
-- **10BASE-T TX:** host writes preamble, SFD and frame into the buffer and
-  sets the length; one rule starts the lane (Manchester, CRC32 appended,
-  inverted) and a second one, on TX done, drives the idle pulse and returns.
-  **Link pulses** (100 ns every 16 ms) are plain rules and timers.
-  **RX:** a rule starts RX on carrier; the lane hunts for the SFD, fills the
-  buffer, checks the FCS; the rule raises EVT for the host.
+- **10BASE-T:** built (7 Dec 2026) as `programs/eth_10baset.rfx`, half
+  duplex, with no lane change (34 states, 13 constants). TD+ and TD- are the
+  lane's complementary pair, idle both low; RD is one input from a
+  comparator on the RX pair. The host writes the preamble and SFD once, a
+  frame after them, FBUF_TX, and a byte into the TX FIFO; the rules wait
+  for 9.6 us of quiet on RD (the gap restarts on every falling edge), take
+  the byte and start `lane tx_crc`, which appends the FCS and ends with
+  TP_IDL (`end hold`: 300 ns high). The request is a FIFO byte rather than
+  CTRL.go because a level cannot be missed: if a frame arrives first, the
+  rules receive it and the request waits. A rising edge on RD while
+  sending starts a 400 ns check: a second one means the partner is
+  sending too (its preamble rises every 200 ns; a link pulse rises once),
+  so the rules abort, jam 32 bits (`lane tx from` the first four preamble
+  bytes) and report; the host backs off. Receiving: the lane hunts for the
+  SFD into a 1536-byte slot; the first `lane byte` starts timer B, and
+  twice T_CAP (1528 byte times) later the rules stop the lane, so a long
+  frame can never write past the slot. A good FCS hands the slot to the
+  host until CTRL.go (the length is FBUF_RXCNT, which the next `lane rx
+  into` clears). Link pulses (116.7 ns: the 7 cycles of a state change)
+  every 15 ticks of timer A (16 ms); the counter keeps ticking in every
+  state that lasts, so receiving cannot hold the pulses back. Link
+  integrity uses one frame-buffer byte as a shift register: each of the
+  partner's pulses or frames writes 0xFF, each of ours shifts a 0 in, and
+  bit 7 (the MATCH register) is "heard lately": down after 8 of ours
+  (112 to 128 ms), reported both ways. A partner's link pulse is told from
+  a frame by the lane itself: it ends RX (`lane idle`) without a byte.
 - **USB low-speed device:** built (7 Dec 2026) as `programs/usb_device.rfx`,
   with no lane change: endpoint 0 (control) and endpoint 1 (interrupt IN),
   enough for a HID keyboard. Each packet is received into a slot

@@ -8,15 +8,25 @@
 #   make mutate    inject known bugs and check the proofs catch them
 #   make synth     Yosys synthesis check + cell counts
 #   make gl        gate-level suite (needs test/gate_level_netlist.v and PDK_ROOT)
-#   make regress   lint + compiler + sim + formal + long random regression
+#   make random    constrained-random programs in lockstep with the model
+#                  (SEEDS=40 CYCLES=20000 SEED=1000 by default; any can be set)
+#   make verify    everything that checks the design, in order: lint, compiler
+#                  and model tests, every program compiles, the RTL suite,
+#                  formal, random; ends with a summary. Alias: make verification
+#   make regress   the same as make verify (kept for older notes)
 #   make harden    local Tiny Tapeout harden (needs tt-support-tools + Docker)
 
 TOP      := tt_um_supreetgulavani_reflex
 SRC      := $(wildcard src/*.sv) src/sram_bb.v
 PROGRAMS := $(wildcard programs/*.rfx)
-PY       ?= python3
+# cocotb and pytest live in the OSS CAD Suite's Python (tabbypy3) when it is on
+# PATH; otherwise python3 (CI installs them there).
+PY       ?= $(shell command -v tabbypy3 >/dev/null 2>&1 && echo tabbypy3 || echo python3)
+SEEDS    ?= 40
+CYCLES   ?= 20000
+SEED     ?= 1000
 
-.PHONY: lint sim prog compiler formal mutate synth gl regress harden clean
+.PHONY: lint sim prog compiler formal mutate synth gl random verify verification regress harden clean
 
 lint:
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module $(TOP) $(SRC)
@@ -48,9 +58,29 @@ gl:
 	$(MAKE) -C test GATES=yes
 	cd test && $(PY) -m cocotb_tools.check_results results.xml
 
-regress: lint compiler sim formal
-	$(MAKE) -C test COCOTB_TEST_MODULES=test_random REFLEX_SEEDS=40 REFLEX_RANDOM_CYCLES=20000
+random:
+	rm -f test/results.xml test/random_summary.txt
+	$(MAKE) -C test COCOTB_TEST_MODULES=test_random REFLEX_SEEDS=$(SEEDS) \
+	        REFLEX_RANDOM_CYCLES=$(CYCLES) REFLEX_SEED_BASE=$(SEED)
 	cd test && $(PY) -m cocotb_tools.check_results results.xml
+	@cat test/random_summary.txt
+
+# Each step stops the run if it fails, so reaching the end means all passed.
+verify: lint compiler prog sim formal random
+	@echo "========================================================================"
+	@echo "verify: ALL GOOD"
+	@echo "  lint       Verilator -Wall clean"
+	@echo "  compiler   compiler and reference-model tests pass (bad programs refused)"
+	@echo "  prog       every program in programs/ compiles"
+	@echo "  sim        RTL suite passes, lockstep with the reference model"
+	@echo "  formal     latency proof and lemmas proven; non-vacuity confirmed"
+	@echo "  random     $(SEEDS) random programs x $(CYCLES) cycles, no mismatch"
+	@echo "  not run here: make mutate (about 30 min), make gl (needs a netlist), make synth"
+	@echo "========================================================================"
+
+verification: verify
+
+regress: verify
 
 # Local harden, for when GitHub Actions is too slow. See docs/hardening.md.
 harden:
@@ -59,4 +89,4 @@ harden:
 
 clean:
 	$(MAKE) -C test clean
-	rm -rf build formal/reflex_*/ test/__pycache__ test/results.xml
+	rm -rf build formal/reflex_*/ test/__pycache__ test/results.xml test/random_summary.txt

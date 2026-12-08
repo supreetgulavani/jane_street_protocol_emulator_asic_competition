@@ -1,0 +1,159 @@
+# 10BASE-T (10 Mbit/s Ethernet over twisted pair), half duplex: the MAU and
+# the time-critical half of the MAC. The serial lane does every bit
+# (Manchester at 3 cycles per half-bit, preamble and SFD, the FCS appended
+# and checked, TP_IDL at the end of a frame); the rules send link pulses,
+# watch the partner's, defer to carrier, detect collisions and jam. The host
+# program builds and parses frames (addresses, padding, backoff).
+#
+#   frame buffer:
+#       0x000 TX    the host writes 7 x 0x55, 0xD5, then the frame (DA to the
+#                   end of the data, at least 60 bytes); the lane appends the
+#                   FCS. Up to 511 bytes in all (frames up to 503 + FCS).
+#       0x1FF LNK   link-integrity history, kept by the rules
+#       0x200 RXB   a received frame, DA to FCS (up to 1536 bytes)
+#   transmit: write FBUF_TX = 0x80000000 | len << 11 | 0x000, then any byte
+#          into the TX FIFO. The rules wait until the line has been quiet
+#          for 9.6 us (the interframe gap), take the byte and send. Report
+#          0x02 when sent. A collision (the partner starts while we send):
+#          the rules stop, jam 32 bits (the first 4 preamble bytes) and
+#          report 0x03; the host backs off and sends again (FBUF_TX and a
+#          byte). A frame that arrives first is received; the request stays
+#          in the TX FIFO and goes once the host has released RXB.
+#   receive: report 0x01 after a frame with a good FCS. FBUF_RXCNT is its
+#          length (FCS included); RXB stays the host's until it writes
+#          CTRL.go, and frames that come meanwhile are dropped. A bad FCS
+#          or a frame over 1528 bytes is dropped without a report; runts
+#          with a good FCS are reported (the host checks FBUF_RXCNT >= 64).
+#   link:  a link pulse (117 ns: one state change) every 16 ms. Each link
+#          pulse or good frame from the partner sets LNK to 0xFF; each of
+#          our link pulses shifts a 0 in. Report 0xFF when the link comes up (a pulse or
+#          frame while down) and 0x00 when it goes down (eight of our pulses,
+#          112 to 128 ms, without one from the partner: link_loss_timer is
+#          50 to 150 ms). Frames are sent and received whatever the link.
+#   reports: one byte each in the RX FIFO, with EVT.
+#
+# Wire: td+ and td- drive the TX pair through series resistors and a 1:1
+# transformer (the idle line is both low: no differential); rd comes from a
+# comparator on the RX pair, low when the pair is idle or negative.
+
+clock 60MHz
+bitorder msb                         # 'shift 0' moves LNK towards bit 7
+const T_TICK  = 16ms / 15            # 64000 cycles: 15 of these between link pulses
+const N_TICK  = 15
+const T_IFG   = 9.6us
+const T_CAP   = 0.8us * 764          # twice this is 1528 byte times
+const T_CC    = 400ns                # a second rising edge this soon: a frame, not a link pulse
+const LNK     = slot 0x1FF
+const RXB     = slot 0x200
+const JAM     = slot 0x000 len 4
+const R_LDOWN = 0x00
+const R_FRAME = 0x01
+const R_TXDONE = 0x02
+const R_COL   = 0x03
+const R_LUP   = 0xFF                 # also what LNK holds after the partner was heard
+match 0x80 mask 0x80                 # LNK bit 7: the partner was heard lately
+
+pin tdp = uio[0] push-pull idle 0
+pin tdn = uio[1] push-pull idle 0
+pin rd  = in[0]
+lane code manchester rate 10MHz order lsb tx tdp tdn rx rd crc 32 poly 0xEDB88320 init 0xFFFFFFFF residue 0xDEBB20E3 reflect invert sync 0xD5 skip 8 0 end hold
+
+state START:
+  on always: ptr = LNK -> S_LNK
+state S_LNK:
+  on always: load R_LDOWN; store_mem -> S_TMR              # the link starts down
+state S_TMR:
+  on always: timer A = T_TICK; cnt = 8 -> S_ARM
+state S_ARM:
+  on always: lane rx into RXB -> IDLE
+
+# ---- idle: the lane hunts for an SFD
+state PULSE:                                                # the partner's link pulse
+  on always: call LINK_SEEN -> IDLE
+state IDLE:
+  on lane byte: timer B = T_CAP -> RX1                       # a frame
+  on lane idle: lane rx into RXB -> PULSE                    # RX ended with no byte: a link pulse
+  on tx_ready: timer B = T_IFG -> DEFER
+  on timer A elapsed: cnt--; timer A = T_TICK -> IDLE | cnt==0 -> NLP
+
+# ---- our link pulse, and the link-loss count
+state NLP:
+  on always: drive tdp 1; ptr = LNK -> NLP_E
+state NLP_E:
+  on always: drive tdp 0; load_mem; cnt = N_TICK -> NLP_A
+state NLP_A:
+  on always if nomatch: -> IDLE                              # down: stays down
+  on always: shift 0; ptr = LNK -> NLP_DN | match -> NLP_UP
+state NLP_DN:
+  on always: load R_LDOWN; store_mem -> REP_NR
+state NLP_UP:
+  on always: store_mem -> IDLE
+state REP_NR:
+  on always: store_rx; event -> IDLE
+
+# ---- the partner was heard: LNK = 0xFF; report if the link was down
+state LINK_SEEN:
+  on always: ptr = LNK -> LS_2
+state LS_2:
+  on always: load_mem -> LS_3
+state LS_3:
+  on always if match: ptr = LNK -> LS_ST
+  on always: ptr = LNK -> LS_UP
+state LS_ST:
+  on always: load R_LUP; store_mem -> return
+state LS_UP:
+  on always: load R_LUP; store_mem -> LS_REP
+state LS_REP:
+  on always: store_rx; event -> return
+
+# ---- transmit: defer to carrier, then send; a collision gets the jam
+state DEFER:
+  on lane byte: timer B = T_CAP -> RX1                       # a frame came first
+  on rd fall: timer B = T_IFG                                # carrier: the gap starts again
+  on timer B: load_tx; lane tx_crc -> TXING
+  on timer A elapsed: cnt--; timer A = T_TICK
+state TXING:
+  on lane done: cnt = N_TICK -> TX_DONE                      # the next link pulse 16 ms on
+  on rd rise: timer B = T_CC -> TX_COL
+state TX_COL:
+  on rd rise: lane abort -> JAM
+  on lane done: cnt = N_TICK -> TX_DONE
+  on timer B: -> TXING                                       # one pulse: a link pulse
+state TX_DONE:
+  on always: load R_TXDONE -> REP_RA
+state JAM:
+  on always: lane tx from JAM -> JAM_W
+state JAM_W:
+  on lane done: cnt = N_TICK -> COL
+state COL:
+  on always: load R_COL -> REP_RA
+state REP_RA:
+  on always: store_rx; event; lane rx into RXB -> IDLE
+
+# ---- receive: cap the length by time, check the FCS, hand RXB to the host
+state RX1:
+  on lane idle: -> RX_E
+  on timer B: timer B = T_CAP -> RX2
+  on timer A elapsed: cnt--; timer A = T_TICK
+state RX2:
+  on lane idle: -> RX_E
+  on timer B: lane rx_stop; timer B = T_IFG -> RX_LONG
+  on timer A elapsed: cnt--; timer A = T_TICK
+state RX_LONG:                                               # too long: drop, rearm when quiet
+  on rd fall: timer B = T_IFG
+  on timer B: lane rx into RXB -> IDLE
+  on timer A elapsed: cnt--; timer A = T_TICK
+state RX_E:
+  on crc ok: call LINK_SEEN -> RX_R
+  on crc bad: lane rx into RXB -> IDLE
+state RX_R:
+  on always: load R_FRAME -> RX_REP
+state RX_REP:
+  on always: store_rx; event -> HOLD
+state HOLD:                                                  # RXB is the host's until CTRL.go
+  on host_go: lane rx into RXB -> IDLE
+  on timer A elapsed: cnt--; timer A = T_TICK
+  on cnt==0: cnt = N_TICK; drive tdp 1 -> HOLD_P
+state HOLD_P:
+  on host_go: drive tdp 0; lane rx into RXB -> IDLE
+  on always: drive tdp 0 -> HOLD

@@ -22,7 +22,7 @@ hardware's reaction time is fixed, the compiler can check the protocol's
 timing requirements before anything is loaded. UART (with auto-baud), SPI
 controller and target in all four modes, I2C controller and target, 1-Wire,
 JTAG and SWD debug probes, a PS/2 keyboard, a CAN node, a low-speed USB
-device (a HID keyboard) and a made-up
+device (a HID keyboard), 10BASE-T Ethernet and a made-up
 pulse-width protocol are all just
 programs for the same chip.
 

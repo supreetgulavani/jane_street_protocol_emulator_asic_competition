@@ -1,24 +1,132 @@
 # Verification
 
-State on 1 Dec 2026 (first RTL 16 Nov; formal and SRAM-model runs added 18 Nov; review defects fixed and everything re-run 1 Dec). Every number below was produced by a run in
-this repository; where something was not run, it says so.
+State on 7 Dec 2026 (first RTL 16 Nov). Every number in this document was
+produced by a run in this repository; where something was not run, it says
+so.
+
+## Approach
+
+REFLEX is a programmable engine, so "it works" has two halves: the engine
+keeps its promises for **every** program (above all, a pin edge is answered
+in exactly 4 clock edges), and each **protocol program** is right on the
+wire. No single technique covers both, so the verification is layered, and
+each layer is there to catch what the others cannot.
+
+1. **Formal proof of the engine's contract.** The headline claim is proven
+   with SymbiYosys (k-induction, Yices), not sampled: the rule memory is
+   replaced by "any 64-bit word on every read" and the host port by free
+   signals, so the proof covers every rule program and every host
+   behaviour. Lemmas next to the RTL pin down the synchronizer depth, the
+   glitch filter, priority, the exact busy windows, no lost events and
+   FIFO safety. Two checks keep the proof honest: a non-vacuity task must
+   *fail* with a trace from reset in which the trigger really fires, and
+   `make mutate` injects 8 known bugs, each of which must break the proof
+   with a real failing trace from reset (a failed induction step alone
+   does not count). That discipline found 5 problems in the proof itself
+   (bug log 8 to 12), including a first version that proved nothing.
+
+2. **The compiler as a static timing checker.** Because the reaction time
+   is fixed, a datasheet requirement can be written on a rule
+   (`deadline 900ns`, `entry_gap 600ns`) and proven at compile time against
+   the worst case over every path into the state. A miss is an error with
+   the path that causes it; `programs/bad/` holds programs that must be
+   refused. It caught a real program bug (bug log 1).
+
+3. **A cycle-accurate reference model in lockstep.** A Python model of the
+   whole chip (`compiler/reflex_c/model.py`) runs beside the RTL in every
+   test; at every rising clock edge the outputs must agree, and the random
+   test also compares internal state read back over the host port. The
+   same comparison runs against the hardened gate-level netlist in CI.
+
+4. **Constrained-random programs.** `test_random.py` writes random 64-bit
+   rule words, reserved encodings included, constrained only so the engine
+   keeps moving (next states inside the program, `halt` rare, triggers
+   biased towards sources that happen, `load_mem` excluded because
+   unwritten SRAM is X in the RTL), then drives random pin noise and random
+   host traffic (FIFO pushes and pops, go, step, halt, init, error clears),
+   all in lockstep with the model. Its weakness is measured and stated:
+   a seed exercises a median of 9 of its 32 rules, and it does not reach
+   the lane's protocol paths. The protocol tests cover those.
+
+5. **Independent bus models written from the specifications.** Lockstep
+   agreement is weaker than it looks, since the RTL and the model come from
+   one author and one document. So every protocol program is
+   tested against a model of the device on the other end of the wire,
+   written from the standard and sharing no code with the chip or its
+   model: a USB host, a 10BASE-T link partner, a CAN 2.0A node, JTAG TAP and
+   SW-DP targets, a PS/2 host, I2C, SPI, UART and 1-Wire devices
+   (`test/models`). Where it matters they decode differently on purpose: the
+   USB host times line states by edge spacing, while the lane samples at
+   mid-bit; the 10BASE-T partner recovers the clock from mid-bit
+   transitions, while the lane classifies edge spacings. The partner sends
+   with a clock offset (±100 ppm) and edge jitter. Timing checkers
+   (`checkers/`: I2C, SPI, UART, 1-Wire) and the newer bus models measure
+   the spec's timing on the bus: I2C tHD;STA, tLOW and the rest, UART bit
+   error, USB turnaround and EOP width, 10BASE-T TP_IDL, interframe gap and
+   collision response.
+
+6. **Mutation of the tests.** A passing test is only evidence if it would
+   fail on a wrong design, so the key checks are shown to bite by breaking
+   the program on purpose: a USB turnaround of 1 bit time, a CAN node
+   without the TX read-back check (the bus jams), a 10BASE-T interframe gap
+   of 6 µs, and a 10BASE-T length cap past the end of its buffer are each
+   caught.
+
+7. **Gate level and the real memory.** The RTL suite runs with IHP's own
+   Verilog model of the SRAM macro by default. CI hardens the design with
+   LibreLane, runs the Tiny Tapeout precheck, and runs the whole cocotb
+   suite on the post-route netlist, lockstep included.
+
+8. **Honest bookkeeping.** Every bug found is logged with the layer that
+   caught it (below). A score is kept per layer, including the
+   uncomfortable result that, so far, these layers have found no design
+   error in the RTL, and why that is weaker news than it sounds.
+
+**Not verified:** analogue behaviour on real wires (10BASE-T magnetics
+and comparator, USB edge rates); the lane by formal proof (simulation
+only); the host port framing, timer arithmetic, data-path ops and the
+compiler by proof (tested only). No coverage numbers have been measured.
+The FPGA build and a simulation of the board path exist (`fpga/`); results
+on the board are not recorded here.
+
+## Tools
+
+| Purpose | Tool | Version used here | Run with |
+|---|---|---|---|
+| Lint | Verilator `--lint-only -Wall` | 5.055 (devel) | `make lint` |
+| RTL and gate-level simulation | Icarus Verilog | 12.0 (local; CI installs its own) | `make sim`, `make gl` |
+| Testbench, bus models, lockstep | cocotb, Python | cocotb 2.1.0.dev0, Python 3.11 | `make sim` |
+| Golden reference model | `compiler/reflex_c/model.py` (cycle-accurate Python model of the chip) | this repository | in every cocotb test |
+| Constrained-random programs | `test/test_random.py` | this repository | `make random` (`SEEDS`, `CYCLES`, `SEED`) |
+| Compiler and model unit tests | pytest | 9.1.1 | `make compiler` |
+| Static timing of programs | the REFLEX compiler's deadline check | this repository | `make prog`, and on every build |
+| Formal proofs | SymbiYosys, Yosys, Yices (k-induction, BMC) | Yosys 0.71, Yices 2.8.0 (OSS CAD Suite) | `make formal`, `make mutate` |
+| Synthesis check | Yosys | as above | `make synth` |
+| SRAM behaviour | IHP's Verilog model of `RM_IHPSG13_1P_256x64_c2_bm_bist` | from the PDK | default in `make sim` |
+| CRC reference | Python `zlib.crc32`, the standards' test vectors | | in the bus models |
+| Harden, precheck, gate-level tests | LibreLane via the Tiny Tapeout GDS action, on GitHub Actions | `tt-gds-action@ttihp27a` | every push |
+| FPGA build | Vivado | 2024.2 | `fpga/build.tcl` |
+| Everything above in order | | | `make verify` (alias `make verification`) |
+
+`make verify` runs lint, the compiler and model tests, every program's
+compile, the RTL suite, formal and `make random`, and stops at the first
+failure. `make mutate` (about 30 minutes) and `make gl` (needs a netlist)
+are run separately.
 
 ## What was run
 
 | Layer | Tool | Result |
 |---|---|---|
-| Lint | Verilator `-Wall` | clean |
-| Compiler + reference model | pytest | 34 of 34 pass |
-| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus | 45 of 45 pass (1 Dec 2026, with the IHP SRAM macro model) |
-| Protocol tests vs independent bus models | own models in `test/models` | part of the 42 |
-| Timing checkers | `checkers/` | part of the 42 |
-| Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; plus 40 seeds × 20 000 cycles | pass; 89 194 rule firings, no mismatch (coverage weak, see below) |
-| Synthesis | Yosys 0.33 | no latches, 5 318 cells + SRAM macro (`docs/area.md`) |
-| Formal | SymbiYosys + Yices 2.8.0 | **proven** (k-induction, depth 6), non-vacuity confirmed; 8 of 8 deliberate bugs caught, each with a failing trace from reset, and both controls pass |
-| Gate-level simulation | | **not run**: no hardened netlist yet |
-| RTL with the real IHP SRAM model | `RM_IHPSG13_1P_256x64_c2_bm_bist` Verilog model, the default for `make sim` (`MEM=behav` for the flop memory) | 45 of 45 pass with either memory |
-| Tiny Tapeout GDS / precheck | | **not run** (`docs/hardening.md`) |
-| FPGA / real devices | | not done |
+| Lint | Verilator `-Wall` | clean (7 Dec 2026) |
+| Compiler + reference model | pytest | 51 of 51 pass (7 Dec 2026) |
+| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 92 of 92 pass (7 Dec 2026, with `test_eth`) |
+| Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T |
+| Timing checkers | `checkers/` and per-test measurements | part of the suite |
+| Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 8 Dec 2026 (`make verify`): 80 074 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. `make mutate` last run 1 Dec (8 of 8 caught); not yet re-run since the lane, frame buffer and subroutine RTL went in |
+| Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
+| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | 86 of 86 pass at commit cb49b38 (7 Dec 2026, before `test_eth`), 89 min |
+| FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
 | Coverage numbers | | not measured |
 
 `cocotbext-uart/spi/i2c` were not used; the bus models are small and written
@@ -41,6 +149,7 @@ here from the specifications.
 | PS/2 keyboard | scancodes with odd parity worked out by the program (both parities), host commands (reset, set LEDs) clocked in and ACKed, bad host parity → ERROR, host inhibit before a frame (byte waits) and during one (frame dropped, ERROR, lines let go) | clock 12.5 kHz, every half 40 µs (30 to 50 allowed); DATA changes only while CLK is high, ≥ 20 µs before the falling edge (5 required) |
 | CAN node | data frame sent (stuff bits in data and CRC), data, remote (DLC 4, no data) and empty frames received and acknowledged, arbitration lost (receives and ACKs the winner, then retries by itself) and won, no ACK → ERROR, bad CRC → ERROR and no ACK; 500 kbit/s and 1 Mbit/s | every bit matches an independent CAN 2.0A node (its own stuffing and CRC15); REFLEX drives the ACK slot for the whole slot; the TX check is shown to matter by a mutation (without it the bus jams) |
 | USB low-speed device | enumerates as a HID boot keyboard (reset, device descriptor at address 0, SET_ADDRESS, configuration and report descriptors in 5 and 8 IN packets, SET_CONFIGURATION, SET_IDLE) with the host packets at the 2-bit minimum gap; key reports on endpoint 1 with DATA0/DATA1; SET_REPORT with an OUT data stage; a bad CRC16 gets no handshake and is not reported; a lost ACK (the packet is sent again, same toggle, reported once); NAK while the host program is busy (49 NAKs during enumeration) | every packet matches an independent USB host (its own NRZI, stuffing, CRC5 and CRC16, decoding by edge spacing); turnaround 2.27 to 2.30 bit times (2 to 7.5 allowed), EOP SE0 1333 ns (1250 to 1500); a 1-bit gap mutation is caught (1.27 bit times) |
+| 10BASE-T Ethernet | link pulses; link up on the partner's pulses or frames, down 7.3 of our pulse periods after they stop (7 to 8: 112 to 128 ms at the real 16 ms), up again; frames of 60 to 100 bytes sent with link pulses between them; frames of 64 to 1518 bytes received from a partner 100 ppm fast and 100 ppm slow with 5 ns of edge jitter; bad FCS dropped, a short preamble accepted, a frame back to back with one the host still holds dropped, a 1600-byte frame cut off without writing outside RXB; a request during carrier waits for the gap; a collision stops the frame and sends the jam, the retry goes through; a lone link pulse during a frame is not a collision | every frame matches an independent 10BASE-T partner (its own Manchester decoder with clock recovery, CRC-32 from zlib); TP_IDL 300 to 350 ns (250 required); link pulse 116.7 ns, spacing exactly 15 ticks (16.0 ms real); sent 9.67 µs after carrier (9.6 µs gap); collision: REFLEX stops 266 ns after the partner's first edge (9 bit times allowed), jam 32 bits; mutations caught: a 6 µs gap, a length cap past the end of RXB |
 | PULSEWIRE (invented) | request/reply at 5, 8.3 and 40 µs bit periods the program was never told | turnaround 2P + 70..110 ns; reply period P to within one clock cycle |
 
 I2C controller minimums seen on the bus, ns (limit in brackets):
@@ -128,6 +237,13 @@ properties (bug log 10 and 11) and one tautology (12), now fixed.
 | 11 | Headline property checked "output right by edge 4", not "not before edge 4" | mutation M2 analysis | property |
 | 12 | Core-level open-drain property was a tautology (`x & ~od & od == 0`); open drain is enforced by construction at the top level, and by the action-stage lemma inside | review during mutation work | property |
 | 13 | Pending events were cleared whenever the engine was active, so an edge arriving during a rule fetch was lost with no error (`reflex_io.sv`: `active` instead of `!active` in the clear condition). Introduced while moving the RTL into this repository | `test_core.fetch_window_holds_events`, `test_core.lost_event_is_reported`, the I2C controller tests, random lockstep; the no-lost-events lemma | RTL |
+| 14 | USB device: the wait for a data packet's PID (16 bit times) expired before the PID arrived, so a SETUP got no ACK | USB host model | program |
+| 15 | USB device: the receiver was re-armed during SE0; the SE0-to-J edge and the J that followed decoded as SYNC, and the next token was lost | USB host model (status stage missing) | program |
+| 16 | JTAG target model checked "TMS/TDI do not change while TCK is high" instead of hold time after the rising edge | review of a failing test | bus model |
+| 17 | 10BASE-T test: the host program and the test body drove the CSR port at once, corrupting frames | a transmit test that hung once reports started | bench |
+
+Rows 14 to 17 are the ones recorded since 1 Dec; the protocol work of 2 to
+7 Dec may have found others that were fixed without an entry.
 
 Design changes that came out of verification:
 
@@ -170,10 +286,13 @@ comparison could not see them; each fix below came with a test that does.
 
 ## Next, in order
 
-1. First harden with the SRAM macro; then `make gl`.
-2. Human review of the spec numbers in `checkers/` and of the bus models.
-3. Better random generator: in the 40-seed run a seed exercised a median of
+1. Re-run `make mutate` on the current RTL; add the lane lemmas planned in
+   `docs/lane.md` (stuffing never leaves more than N equal bits on the
+   wire; the CRC matches a reference LFSR).
+2. Better random generator: in the 40-seed run a seed exercised a median of
    9 of its 32 rules, and one exercised none (the program gets stuck in a
    state whose triggers never come). Bias next states towards unvisited
-   states and measure field coverage.
-4. IJTAG front door when `gen_tool --tap` is ready (`docs/reflex_csr.rdl`).
+   states, include lane and frame-buffer traffic, and measure field coverage.
+3. Human review of the spec numbers in `checkers/` and of the bus models.
+4. The open review defect 2: the deadline check must count sibling rules.
+5. Real devices: the FPGA board against a PC's USB port and Ethernet NIC.

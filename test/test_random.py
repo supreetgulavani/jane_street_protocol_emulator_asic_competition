@@ -128,10 +128,30 @@ async def random_programs_lockstep(dut):
     seeds = int(os.environ.get("REFLEX_SEEDS", "6"))
     cycles = int(os.environ.get("REFLEX_RANDOM_CYCLES", "12000"))
     base = int(os.environ.get("REFLEX_SEED_BASE", "1000"))
-    total = 0
+    total, per_seed = 0, []
     for seed in range(base, base + seeds):
         fired, distinct = await one_seed(dut, seed, cycles)
         total += fired
+        per_seed.append((seed, fired, distinct))
         dut._log.info(f"seed {seed}: {fired} rule firings, {distinct} of "
                       f"{N_STATES * 4} rules exercised, no mismatch")
+    write_summary(per_seed, cycles)
     assert total > 100 * seeds, "random programs barely ran; generator is too tame"
+
+
+def write_summary(per_seed, cycles):
+    """test/random_summary.txt, which 'make random' prints: what ran, and how
+    much of each random program it reached (the generator's known weakness)."""
+    d = sorted(x[2] for x in per_seed)
+    med = d[len(d) // 2]
+    idle = [x[0] for x in per_seed if x[2] == 0]
+    lines = [
+        f"random lockstep: {len(per_seed)} seeds ({per_seed[0][0]} to {per_seed[-1][0]}) "
+        f"x {cycles} cycles, no mismatch",
+        f"  rule firings: {sum(x[1] for x in per_seed)}",
+        f"  rules exercised per seed (of {N_STATES * 4}): min {d[0]}, median {med}, max {d[-1]}",
+        f"  seeds that fired no rule: {len(idle)}" + (f" ({idle})" if idle else ""),
+    ]
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "random_summary.txt")
+    with open(out, "w") as f:
+        f.write("\n".join(lines) + "\n")

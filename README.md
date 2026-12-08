@@ -51,6 +51,8 @@ The GitHub action will automatically build the ASIC files using [LibreLane](http
     make synth           # Yosys check and cell counts
     make formal          # SymbiYosys + Yices: the proofs
     make mutate          # deliberate bugs the proofs must catch
+    make random          # constrained-random programs in lockstep (SEEDS=40 CYCLES=20000)
+    make verify          # all of the above except mutate, in order, with a summary
 
 See a program refused:
 
