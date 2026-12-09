@@ -68,6 +68,7 @@ surfer tb.fst
 | `test_onewire.py` | 1-Wire reset/presence, write and read slots |
 | `test_pulsewire.py` | the invented protocol at three bit periods |
 | `test_random.py` | random rule words + random pins + random host traffic, in lockstep |
+| `smoke/tb_smoke.v` | plain Verilog, no cocotb (`make smoke` from the repository root): ID register, 20 edges each answered in exactly 4 clock edges, two UART bytes at 115200 baud decoded off the pin. Programs come as committed CSR images from `smoke/gen.py`; `make compiler` checks they are up to date |
 
 `bench.py` is shared: clock, reset, the host-port driver, program loading
 through the pins, and the lockstep monitor that compares every output pin

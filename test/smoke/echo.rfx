@@ -1,0 +1,9 @@
+# Smoke test program: follow in[0] on out[0] and on an open-drain channel.
+# The same program as ECHO in test/test_core.py.
+clock 60MHz
+pin a   = in[0]
+pin y   = out[0] idle 0
+pin od  = uio[3] open-drain idle z
+state S:
+  on a rise: drive y 1; drive od 0
+  on a fall: drive y 0; release od

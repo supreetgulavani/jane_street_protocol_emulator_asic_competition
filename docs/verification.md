@@ -20,10 +20,16 @@ each layer is there to catch what the others cannot.
    glitch filter, priority, the exact busy windows, no lost events and
    FIFO safety. Two checks keep the proof honest: a non-vacuity task must
    *fail* with a trace from reset in which the trigger really fires, and
-   `make mutate` injects 8 known bugs, each of which must break the proof
+   `make mutate` injects 9 known bugs, each of which must break the proof
    with a real failing trace from reset (a failed induction step alone
    does not count). That discipline found 5 problems in the proof itself
    (bug log 8 to 12), including a first version that proved nothing.
+   A second proof covers the serial lane on its own (any rule op sequence,
+   FIFO state and RX waveform, any configuration the compiler allows): the
+   CRC against a bit-by-bit reference LFSR, the CRC append, bit stuffing
+   on TX and RX, the Manchester mid-bit transition, and that TX never stops
+   silently and RX never pushes after a stop. It has its own cover task and
+   10 lane mutants, and it found one real problem (bug log 18).
 
 2. **The compiler as a static timing checker.** Because the reaction time
    is fixed, a datasheet requirement can be written on a rule
@@ -83,9 +89,10 @@ each layer is there to catch what the others cannot.
    error in the RTL, and why that is weaker news than it sounds.
 
 **Not verified:** analogue behaviour on real wires (10BASE-T magnetics
-and comparator, USB edge rates); the lane by formal proof (simulation
-only); the host port framing, timer arithmetic, data-path ops and the
-compiler by proof (tested only). No coverage numbers have been measured.
+and comparator, USB edge rates); the frame buffer, the host port
+framing, timer arithmetic, data-path ops and the compiler by proof (tested
+only); the lane's bit timing and Manchester receive decoding by proof (the
+lane proof covers what is sent and the bit stream after decoding). No coverage numbers have been measured.
 The FPGA build and a simulation of the board path exist (`fpga/`); results
 on the board are not recorded here.
 
@@ -96,6 +103,7 @@ on the board are not recorded here.
 | Lint | Verilator `--lint-only -Wall` | 5.055 (devel) | `make lint` |
 | RTL and gate-level simulation | Icarus Verilog | 12.0 (local; CI installs its own) | `make sim`, `make gl` |
 | Testbench, bus models, lockstep | cocotb, Python | cocotb 2.1.0.dev0, Python 3.11 | `make sim` |
+| Smoke test without Python | plain Verilog testbench, Icarus (`test/smoke/tb_smoke.v`) | Icarus 12.0 | `make smoke` |
 | Golden reference model | `compiler/reflex_c/model.py` (cycle-accurate Python model of the chip) | this repository | in every cocotb test |
 | Constrained-random programs | `test/test_random.py` | this repository | `make random` (`SEEDS`, `CYCLES`, `SEED`) |
 | Compiler and model unit tests | pytest | 9.1.1 | `make compiler` |
@@ -109,7 +117,7 @@ on the board are not recorded here.
 | Everything above in order | | | `make verify` (alias `make verification`) |
 
 `make verify` runs lint, the compiler and model tests, every program's
-compile, the RTL suite, formal and `make random`, and stops at the first
+compile, the smoke test, the RTL suite, formal and `make random`, and stops at the first
 failure. `make mutate` (about 30 minutes) and `make gl` (needs a netlist)
 are run separately.
 
@@ -118,12 +126,13 @@ are run separately.
 | Layer | Tool | Result |
 |---|---|---|
 | Lint | Verilator `-Wall` | clean (7 Dec 2026) |
-| Compiler + reference model | pytest | 51 of 51 pass (7 Dec 2026) |
+| Compiler + reference model | pytest | 52 of 52 pass (8 Dec 2026, with the `stuff equal 1` refusal and the smoke-image check) |
+| Smoke test, plain Verilog | Icarus, IHP SRAM macro model | pass (8 Dec 2026): ID, 20 of 20 edges answered in 4 clock edges, 2 UART bytes correct with a 521-clock bit (520.8 nominal). Fails as it should with one synchronizer flop removed (20 errors) |
 | RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 92 of 92 pass (7 Dec 2026, with `test_eth`) |
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 8 Dec 2026 (`make verify`): 80 074 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
-| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. `make mutate` last run 1 Dec (8 of 8 caught); not yet re-run since the lane, frame buffer and subroutine RTL went in |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. `make mutate` re-run on 8 Dec 2026 RTL: 9 of 9 bugs caught with traces from reset, both controls pass. Lane proof (8 Dec): **proven**, 8 of 8 cover points reached, 10 of 10 lane bugs caught from reset, control passes. The frame buffer has no proof yet (see Next) |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | 86 of 86 pass at commit cb49b38 (7 Dec 2026, before `test_eth`), 89 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
@@ -185,7 +194,7 @@ Suite (2026-11-30 build). Z3 needed hours for the same problems.
 |---|---|---|
 | `prove` (k-induction, depth 6) | **pass**: base case and induction | 14 s |
 | `reach` (non-vacuity, must fail) | fails as required: a trace from reset in which the headline trigger fires and its response is checked, at step 10 | 62 s |
-| `make mutate` (8 deliberate bugs + 2 controls) | every bug caught with a failing trace from reset; the control and the equivalent mutant pass the proof | about 30 min |
+| `make mutate` (9 deliberate bugs + 2 controls; re-run 8 Dec 2026) | every bug caught with a failing trace from reset; the control and the equivalent mutant pass the proof | about 30 min |
 
 The headline property holds for **every** rule program (memory returns any
 word) and **every** host behaviour (host outputs free): an edge first sampled
@@ -212,13 +221,51 @@ step alone can start from a state the design never reaches.
 | M7 TX FIFO overflow not reported | FIFO safety | step 10 |
 | M8 open-drain channel driven high | headline | step 10 |
 | M9 one synchronizer flop removed (reacts in 3) | synchronizer lemma | step 5 |
+| M10 glitch filter lets a 3-sample spike through | glitch filter lemma | step 10 |
 | M0 no change (control) | not caught, correctly | (proof passes) |
 
-Earlier versions of this document reported "9 of 9". There are 8 real bugs
-and 2 controls, and the old script counted a failed induction step as a catch.
+Versions of this document before 1 Dec reported "9 of 9". There were then 8
+real bugs and 2 controls, and the old script counted a failed induction step
+as a catch. Today's 9 of 9 is a different count: M10 (the glitch filter) was
+added with the filter, and every catch is a trace from reset.
 
 The first version of this table had M2 passing. That exposed two weak
 properties (bug log 10 and 11) and one tautology (12), now fixed.
+
+### Lane proof
+
+`formal/reflex_lane.sby` checks `reflex_lane` alone. Every input is free in
+every cycle (rule ops, `init`, FIFO empty and head byte, the RX pin), except
+the configuration: it is fixed for the whole trace (the host writes it
+while the lane is idle) and inside the compiler's ranges (CRC width 1 to 32,
+stuffing run 1 to 7, 2 to 7 for equal-bit stuffing). The properties are in
+the `` `ifdef FORMAL_LANE `` block of `src/reflex_lane.sv`; they are listed
+in `formal/README.md`. Run 8 Dec 2026, Yices 2.8.0.
+
+| Task | Result | Time |
+|---|---|---|
+| `prove` (k-induction, depth 4) | **pass** | 12 s |
+| `cover` (non-vacuity) | all 8 cover points reached from reset: a CRC-5 sent to its last bit, a stuff bit after N ones and after N equal bits, a Manchester mid-bit, a received byte after sync, a received stuffing error, TX done, TX underrun | 1 s, steps 3 to 8 |
+| `make mutate ONLY=L` (10 lane bugs + 1 control) | every bug caught with a failing trace from reset; the control passes | 54 s |
+
+| Mutation | Caught by | Trace from reset |
+|---|---|---|
+| L1 TX CRC feedback from the wrong bit (reflected) | CRC against the reference | step 2 |
+| L2 RX CRC not masked to its width | CRC masked to its width | step 4 |
+| L3 CRC sent without the inversion | CRC append value | step 3 |
+| L4 CRC one bit short | CRC append length | step 3 |
+| L5 no stuff bit after N ones | TX run limit | step 3 |
+| L6 RX keeps the stuff bit as data | RX stuff removal | step 6 |
+| L7 RX misses a run of N+1 ones | RX stuffing error | step 5 |
+| L8 Manchester halves not complemented | Manchester mid-bit | step 3 |
+| L9 TX underrun stops silently | no silent TX stop | step 3 |
+| L10 RX byte still pushed in the cycle of `rx_stop` | no RX push after a stop | step 4 |
+| L0 no change (control) | not caught, correctly | (proof passes) |
+
+The reference CRC is written bit by bit from the textbook LFSR, with a
+variable index for the feedback bit; the RTL uses a width mask and a
+one-hot top bit, registered from LANE_CFG. Both are checked: the registers
+must hold exactly the mask and top bit the width asks for.
 
 ## Bug log
 
@@ -241,6 +288,7 @@ properties (bug log 10 and 11) and one tautology (12), now fixed.
 | 15 | USB device: the receiver was re-armed during SE0; the SE0-to-J edge and the J that followed decoded as SYNC, and the next token was lost | USB host model (status stage missing) | program |
 | 16 | JTAG target model checked "TMS/TDI do not change while TCK is high" instead of hold time after the rising edge | review of a failing test | bus model |
 | 17 | 10BASE-T test: the host program and the test body drove the CSR port at once, corrupting frames | a transmit test that hung once reports started | bench |
+| 18 | The compiler accepted `stuff equal 1`, which no frame can meet: a stuff bit is due after every bit, stuff bits included, and the run on the wire then grows without limit. No program used it; the compiler now refuses it | lane proof (TX run limit, induction step) | compiler |
 
 Rows 14 to 17 are the ones recorded since 1 Dec; the protocol work of 2 to
 7 Dec may have found others that were fixed without an entry.
@@ -255,8 +303,8 @@ Design changes that came out of verification:
   shortened by those 7 cycles. The invented protocol runs on unchanged RTL.
 
 Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
-non-vacuity check 1, mutation check 3 (all in the proof itself), RTL tests and
-lockstep 1 (bug 13, an RTL bug introduced while moving the code, not a design
+non-vacuity check 1, mutation check 3 (all in the proof itself), lane proof 1
+(a compiler range, bug 18), RTL tests and lockstep 1 (bug 13, an RTL bug introduced while moving the code, not a design
 error). **No design error in the RTL has been found by these layers.** That is
 weaker news than it sounds: the RTL and the reference model were written by the same
 author from the same document on the same day (`docs/ai_tools.md`), so
@@ -278,7 +326,7 @@ comparison could not see them; each fix below came with a test that does.
 | 5 | The I2C target ignored START in 7 of 12 states | fixed in `programs/i2c_target.rfx` |
 | 6 | PULSEWIRE ignored an abort during its reply | fixed in `programs/pulsewire.rfx` |
 | 7 | Inputs had no glitch filter: one 20 ns spike counted as an I2C clock | fixed: `filter` pin option (spikes under 4 cycles never seen, fixed +4 cycles); `glitch_filter_fixed_delay_and_spikes` and proof lemmas |
-| 8 | `make mutate` crashed, and the score was overstated ("9 of 9") | fixed: 8 of 8 with traces from reset |
+| 8 | `make mutate` crashed, and the score was overstated ("9 of 9") | fixed: 8 of 8 with traces from reset (9 of 9 since M10, the glitch filter mutant, was added) |
 | 9 | The harden config could not work (SRAM paths, power) | fixed in `src/config.json`; first harden with it pending |
 | 10 | Pausing a program that waits on a timer hung it on resume | fixed: timers freeze while paused; `pause_freezes_time` |
 | 11 | Periodic timers drifted | fixed with `timer +=`; `deadline_relative_timers_do_not_drift` |
@@ -286,9 +334,9 @@ comparison could not see them; each fix below came with a test that does.
 
 ## Next, in order
 
-1. Re-run `make mutate` on the current RTL; add the lane lemmas planned in
-   `docs/lane.md` (stuffing never leaves more than N equal bits on the
-   wire; the CRC matches a reference LFSR).
+1. Frame-buffer lemmas: a rule access and a host access in the same
+   cycle are both served, no RX byte is lost, nothing is written past the
+   end of the buffer, the host is always served eventually.
 2. Better random generator: in the 40-seed run a seed exercised a median of
    9 of its 32 rules, and one exercised none (the program gets stuck in a
    state whose triggers never come). Bias next states towards unvisited
