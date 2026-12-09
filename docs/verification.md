@@ -143,7 +143,7 @@ are run separately.
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
-| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (8 Dec): **proven**, 8 of 8 cover points reached. Full `make mutate` on 9 Dec 2026 RTL (d252e78): 19 of 19 bugs caught with traces from reset (9 core, 10 lane), all 3 controls pass. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached, 10 of 10 frame-buffer bugs caught from reset, control passes |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (8 Dec): **proven**, 8 of 8 cover points reached. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 9 Dec 2026 RTL (a8f4598): 29 of 29 bugs caught with traces from reset (9 core, 10 lane, 10 frame buffer); the 3 controls and the equivalent mutant pass |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | 86 of 86 pass at commit cb49b38 (7 Dec 2026, before `test_eth`), 89 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
@@ -205,7 +205,7 @@ Suite (2026-11-30 build). Z3 needed hours for the same problems.
 |---|---|---|
 | `prove` (k-induction, depth 6) | **pass**: base case and induction | 14 s |
 | `reach` (non-vacuity, must fail) | fails as required: a trace from reset in which the headline trigger fires and its response is checked, at step 10 | 62 s |
-| `make mutate` (9 deliberate bugs + 2 controls; re-run 9 Dec 2026 with the lane cases) | every bug caught with a failing trace from reset; the control and the equivalent mutant pass the proof | about 30 min |
+| `make mutate` (9 deliberate bugs + 2 controls; re-run 9 Dec 2026 on a8f4598 with the lane and frame buffer cases) | every bug caught with a failing trace from reset; the control and the equivalent mutant pass the proof | about 30 min |
 
 The headline property holds for **every** rule program (memory returns any
 word) and **every** host behaviour (host outputs free): an edge first sampled
