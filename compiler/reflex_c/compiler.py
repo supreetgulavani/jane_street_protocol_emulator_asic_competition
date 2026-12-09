@@ -443,6 +443,10 @@ class _Compiler:
                     L["stuff_n"] = num(take("stuff"), "stuff run length")
                     if not 1 <= L["stuff_n"] <= 7:
                         self.err("lane: stuff run length must be 1 to 7")
+                    if kind == "equal" and L["stuff_n"] < 2:
+                        # a stuff bit would be due after every bit, stuff
+                        # bits included: no frame can meet that
+                        self.err("lane: stuff equal needs a run length of 2 to 7")
             elif t == "order":
                 o = take("order")
                 if o not in ("lsb", "msb"):

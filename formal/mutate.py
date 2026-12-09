@@ -6,7 +6,7 @@ bug and PASS on the control and on equivalent mutants (changes that do not
 alter behaviour). A real bug that passes means a property is missing or too
 weak: this is how a vacuous or tautological property gets found.
 
-    cd formal && python3 mutate.py        (proof first, then BMC from reset to confirm each catch; a few minutes with Yices)
+    cd formal && python3 mutate.py [M|L]  (M core, L lane, default both; proof first, then BMC from reset to confirm each catch; a few minutes with Yices)
 """
 import re
 import shutil
@@ -19,6 +19,8 @@ R=Path(__file__).resolve().parent.parent
 # whitespace (indentation, tabs vs spaces, spacing around operators), so
 # re-indenting the RTL does not break this script. Each original must match
 # exactly once, or the script stops before running any proof.
+CORE='reflex_latency.sby'; LANE='reflex_lane.sby'
+# A 4th element names the .sby file that must catch the bug (default CORE).
 muts={
  "M0 no change (control: must NOT be caught)": ("reflex_io.sv", "`default_nettype none", "`default_nettype none"),
  "M1 output drives the wrong value": ("reflex_io.sv", "out_val[c] <= b; out_oe[c] <= 1'b1;", "out_val[c] <= ~b; out_oe[c] <= 1'b1;"),
@@ -31,6 +33,18 @@ muts={
  "M8 open-drain channel driven high": ("reflex_io.sv", "default: out_oe[c] <= ~b;", "default: out_oe[c] <= 1'b1;"),
  "M9 one synchronizer flop removed (react in 3)": ("reflex_io.sv", "s2 <= s1;", "s2 <= pins_in;"),
  "M10 glitch filter passes a 3-sample spike": ("reflex_io.sv", "fv <= (fv | (s2 & prev & h2 & h3)) & ~(~s2 & ~prev & ~h2 & ~h3);", "fv <= (fv | (s2 & prev & h2)) & ~(~s2 & ~prev & ~h2);"),
+ # lane proof (reflex_lane.sby)
+ "L0 no change (control: must NOT be caught)": ("reflex_lane.sv", "`default_nettype none", "`default_nettype none", LANE),
+ "L1 TX CRC feedback from the wrong bit (reflected)": ("reflex_lane.sv", "crc_step_tx = refl ? (((c >> 1) ^ ((c[0] ^ d) ? p : 32'd0)) & m)", "crc_step_tx = refl ? (((c >> 1) ^ ((c[1] ^ d) ? p : 32'd0)) & m)", LANE),
+ "L2 RX CRC not masked to its width": ("reflex_lane.sv", ": (((c << 1) ^ (((|(c & t)) ^ d) ? p : 32'd0)) & m);\nendfunction\n\nlogic op_tx", ": (((c << 1) ^ (((|(c & t)) ^ d) ? p : 32'd0)));\nendfunction\n\nlogic op_tx", LANE),
+ "L3 CRC sent without the inversion": ("reflex_lane.sv", "cv = cinv ? ~b_tcrc : b_tcrc;", "cv = b_tcrc;", LANE),
+ "L4 CRC one bit short": ("reflex_lane.sv", "if (cleft == 6'd1) n_tph = P_END;", "if (cleft == 6'd2) n_tph = P_END;", LANE),
+ "L5 no stuff bit after N ones": ("reflex_lane.sv", "if (!is_stuff && bit_v && n_run == sn) begin n_spend = 1'b1;", "if (!is_stuff && bit_v && n_run == sn + 3'd1) begin n_spend = 1'b1;", LANE),
+ "L6 RX keeps the stuff bit as data": ("reflex_lane.sv", "if (raw_v == rrunb) r_err = 1'b1;\n\t\t\t\t\tn_rrun = 3'd1; n_rrunb = raw_v;", "if (raw_v == rrunb) r_err = 1'b1;\n\t\t\t\t\tn_rrun = 3'd1; n_rrunb = raw_v; d_v = raw_v; d_ok = 1'b1;", LANE),
+ "L7 RX misses a run of N+1 ones": ("reflex_lane.sv", "if (raw_v) r_err = 1'b1;", "", LANE),
+ "L8 Manchester halves not complemented": ("reflex_lane.sv", "C_MAN:   begin n_lvl = ~bit_v; n_cur = bit_v; end", "C_MAN:   begin n_lvl = bit_v; n_cur = bit_v; end", LANE),
+ "L9 TX underrun stops silently": ("reflex_lane.sv", "n_tx_on = 1'b0; t_err = 1'b1;          // underrun: stop", "n_tx_on = 1'b0;", LANE),
+ "L10 RX byte still pushed in the cycle of rx_stop": ("reflex_lane.sv", "n_rx_on = 1'b0; rx_push = 1'b0; r_byte = 1'b0;", "n_rx_on = 1'b0; r_byte = 1'b0;", LANE),
 }
 
 def anchor(code):
@@ -46,16 +60,19 @@ def mutate(src, a, b):
     return src[:m.start()] + b + src[m.end():]
 
 # check every anchor before spending time on any proof
-for name,(f,a,b) in muts.items():
+for name,(f,a,b,*sb) in muts.items():
     try:
         mutate((R/'src'/f).read_text(), a, b)
     except SystemExit as e:
         sys.exit(f"{name}: {f}: {e}")
 
+# optional argument: run only mutations whose name starts with it (M or L)
+only = sys.argv[1] if len(sys.argv) > 1 else ''
 bad = 0
-for name,(f,a,b) in muts.items():
+for name,(f,a,b,*sb) in muts.items():
+    if not name.startswith(only): continue
     d=Path(tempfile.mkdtemp(prefix='reflex_mut_'))
-    shutil.copytree(R/'src',d/'src'); shutil.copytree(R/'formal',d/'formal',ignore=shutil.ignore_patterns('reflex_latency_*'))
+    shutil.copytree(R/'src',d/'src'); shutil.copytree(R/'formal',d/'formal',ignore=shutil.ignore_patterns('reflex_latency_*','reflex_lane_*'))
     s=(d/'src'/f).read_text(); (d/'src'/f).write_text(mutate(s,a,b))
     # 1. k-induction proof (seconds). If it passes, the mutant is provably
     #    harmless to every property: NOT CAUGHT.
@@ -64,7 +81,7 @@ for name,(f,a,b) in muts.items():
     #    failed induction step alone can start from a state the design never
     #    reaches, so it is reported as "unconfirmed", which counts as BAD.
     def sby(task):
-        r=subprocess.run(['timeout','900','sby','-f','reflex_latency.sby',task],cwd=d/'formal',capture_output=True,text=True)
+        r=subprocess.run(['timeout','900','sby','-f',(sb or [CORE])[0],task],cwd=d/'formal',capture_output=True,text=True)
         out=r.stdout
         return out, ([l for l in out.splitlines() if ' DONE (' in l] != []), ('DONE (PASS' in out)
     asserts=[]

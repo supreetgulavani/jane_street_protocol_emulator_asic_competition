@@ -15,8 +15,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def result(task):
-    log = HERE / f"reflex_latency_{task}" / "logfile.txt"
+def result(task, design="reflex_latency"):
+    log = HERE / f"{design}_{task}" / "logfile.txt"
     if not log.exists():
         return None, ""
     text = log.read_text()
@@ -54,6 +54,23 @@ elif reach == "PASS":
 else:
     ok = False
     print(f"  non-vacuity check   BAD   reach ended with {reach or 'no result'}")
+
+lane, _ = result("prove", "reflex_lane")
+cover, _ = result("cover", "reflex_lane")
+if lane == "PASS":
+    print("  lane proof          PASS  CRC against a reference, CRC append, stuffing")
+    print("                            (TX and RX), Manchester mid-bit, TX stop and RX")
+    print("                            stop, for every op sequence and any configuration")
+else:
+    ok = False
+    print(f"  lane proof          BAD   prove ended with {lane or 'no result'}")
+    print("                            (see formal/reflex_lane_prove/)")
+if cover == "PASS":
+    print("  lane non-vacuity    OK    every cover point reached from reset")
+else:
+    ok = False
+    print(f"  lane non-vacuity    BAD   cover ended with {cover or 'no result'}: some")
+    print("                            property can never trigger")
 
 print("-" * 72)
 print("formal: ALL GOOD" if ok else "formal: PROBLEM, see above")

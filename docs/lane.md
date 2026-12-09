@@ -218,8 +218,14 @@ simulator in a zero-time loop.
 Same as everything else: the reference model gets the lane too (lockstep on
 every clock edge); bus models for a USB host and a 10BASE-T receiver and
 transmitter in `test/models`; CRCs checked against Python's `binascii` and
-the standards' test vectors; formal lemmas for stuffing (never more than N
-equal bits on the wire) and the CRC (matches the reference LFSR).
+the standards' test vectors. A formal proof of the lane alone
+(`formal/reflex_lane.sby`, run by `make formal`): the CRC matches a
+bit-by-bit reference LFSR on TX and RX; the appended CRC has the right
+length, order and inversion; stuffing never leaves more than N equal bits
+(N ones) on the wire, and RX drops every stuff bit and reports every run
+longer than N; every Manchester bit has its mid-bit transition; TX never
+stops without a done or error event; RX pushes nothing after a stop.
+Results and the lane mutants are in `docs/verification.md`.
 
 ## Plan
 

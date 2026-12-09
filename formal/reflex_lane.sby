@@ -1,0 +1,34 @@
+# Lane proof: reflex_lane on its own, for every rule op sequence, every FIFO
+# state and byte, every RX pin waveform, and any fixed configuration.
+# Properties live in the `ifdef FORMAL_LANE block at the end of
+# src/reflex_lane.sv: CRC against a bit-by-bit reference, CRC append order
+# and length, stuffing run limit (TX) and stuff removal and error (RX),
+# Manchester mid-bit transition, no silent TX stop, no RX byte after a stop.
+#
+# Task 'cover' is the non-vacuity check: every cover statement must be
+# reached by a trace from reset (a stuff bit sent, a CRC sent to its end, a
+# Manchester half-bit, a stuffing error received, ...).
+#
+# Task 'bmc' is used by make mutate only (a real trace from reset).
+[tasks]
+prove
+cover
+bmc
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 40
+bmc: mode bmc
+bmc: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -formal -sv -DFORMAL_LANE reflex_lane.sv
+prep -top reflex_lane
+
+[files]
+../src/reflex_lane.sv

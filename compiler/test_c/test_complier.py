@@ -243,6 +243,9 @@ def test_lane_line_and_ops():
     bad("lane code manchester rate 10MHz tx y\nstate S:\n  on a rise: lane tx\n",
         r"whole number")                                              # 50 MHz: 2.5 cycles
     bad("state S:\n  on a rise: lane tx\n", r"no 'lane' line")
+    # equal-bit stuffing after every bit can never be met (found by the lane proof)
+    bad("lane code nrz rate 1MHz stuff equal 1 tx y\nstate S:\n  on a rise: lane tx\n",
+        r"stuff equal needs a run length of 2 to 7")
 
 
 
@@ -337,3 +340,16 @@ def test_frame_buffer_ops():
     assert img.consts[I.unpack(img.words[0])["const_idx"]] == 512
     bad("state S:\n  on a rise: load_mem; shift a -> S\n", r"next cycle")
     bad("state S:\n  on a rise: ptr = 3000 -> S\n", r"2048 bytes")
+
+
+def test_smoke_images_up_to_date():
+    """test/smoke/*.csr are committed so make smoke needs no Python; they must
+    match what the compiler makes now (else run python3 test/smoke/gen.py)."""
+    import importlib.util
+    gen_py = PROGRAMS.parent / "test" / "smoke" / "gen.py"
+    spec = importlib.util.spec_from_file_location("smoke_gen", gen_py)
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    for name, src in gen.IMAGES.items():
+        assert (gen_py.parent / name).read_text() == gen.image_text(src), \
+            f"test/smoke/{name} is stale: run python3 test/smoke/gen.py"

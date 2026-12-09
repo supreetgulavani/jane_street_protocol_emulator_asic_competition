@@ -525,4 +525,195 @@ assign crc_value = rcrc;
 logic _unused;
 assign _unused = &{1'b0, cfg[15:8]};
 
+`ifdef FORMAL_LANE
+// ======================================================== lane proof
+// formal/reflex_lane.sby checks this module on its own. Every input is free
+// in every cycle (rule ops, FIFO state and bytes, the RX pin, init) except
+// the configuration: it is fixed for the whole trace (the host writes it
+// while the lane is idle) and inside the ranges the compiler allows. Its own
+// define, so these assumptions never constrain the core proof.
+
+logic [1:0] f_age;                 // cycles since reset, saturating at 2
+initial f_age = 2'd0;
+always_ff @(posedge clk) if (f_age != 2'd2) f_age <= f_age + 2'd1;
+logic f_ok;                        // cmask and ctop have been loaded
+assign f_ok = (f_age == 2'd2);
+
+always_comb begin
+	if (f_age == 2'd0) assume (!rst_n);
+	else               assume (rst_n);
+	if (!f_ok) assume (!exec && !init);   // the engine needs cycles before its first op
+	assume (cw >= 6'd1 && cw <= 6'd32);
+	assume (smode != 2'd3);
+	if (smode != 2'd0) assume (sn != 3'd0);
+	if (smode == S_EQUAL) assume (sn >= 3'd2);   // the compiler refuses 'stuff equal 1'
+end
+always_ff @(posedge clk) if (f_age != 2'd0)
+	assume ($stable(cfg) && $stable(period) && $stable(poly) && $stable(crc_init)
+	        && $stable(residue) && $stable(sync));
+
+// ---- reference CRC, written bit by bit from the textbook LFSR, unlike the
+// RTL's mask and one-hot form. w is the width (1 to 32).
+function automatic logic [31:0] f_crc_ref(input logic [31:0] c, input logic d,
+                                          input logic refl, input logic [5:0] w,
+                                          input logic [31:0] p);
+	logic f_fb;
+	f_fb = refl ? (c[0] ^ d) : (c[5'(w - 6'd1)] ^ d);
+	for (int i = 0; i < 32; i++) begin
+		if (i >= int'(w))  f_crc_ref[i] = 1'b0;
+		else if (refl)     f_crc_ref[i] = ((i + 1 < int'(w)) ? c[(i + 1) % 32] : 1'b0) ^ (f_fb & p[i]);
+		else               f_crc_ref[i] = ((i > 0) ? c[(i + 31) % 32] : 1'b0) ^ (f_fb & p[i]);
+	end
+endfunction
+logic [31:0] f_mask, f_top;
+always_comb
+	for (int i = 0; i < 32; i++) begin
+		f_mask[i] = (i < int'(cw));
+		f_top[i]  = (i == int'(cw) - 1);
+	end
+
+// ---- shadows of the TX bit stream
+logic       f_tx_bit;              // a bit (data, CRC or stuff) leaves now
+assign f_tx_bit = have_bit & ~op_abort & ~init;
+logic [3:0] f_run, f_run_b, f_nrun;  // run of equal bits (ones, for S_ONES)
+logic       f_rb;
+logic [31:0] f_craw;               // CRC value when the CRC phase began
+logic [5:0] f_ck;                  // CRC bits sent so far
+logic [31:0] f_cv;
+always_comb begin
+	f_run_b = op_tx ? 4'd0 : f_run;
+	f_nrun  = f_run_b;
+	if (smode == S_ONES)       f_nrun = bit_v ? f_run_b + 4'd1 : 4'd0;
+	else if (smode == S_EQUAL) f_nrun = (f_run_b == 4'd0 || bit_v != f_rb) ? 4'd1 : f_run_b + 4'd1;
+	if (f_nrun == 4'd15) f_nrun = 4'd14;
+	f_cv = cinv ? ~f_craw : f_craw;
+end
+always_ff @(posedge clk) begin
+	if (!rst_n) begin
+		f_run <= 4'd0; f_rb <= 1'b0; f_craw <= 32'd0; f_ck <= 6'd0;
+	end else begin
+		if (f_tx_bit) begin f_run <= f_nrun; f_rb <= bit_v; end
+		else if (op_tx) f_run <= 4'd0;
+		if (b_tph != P_CRC && n_tph == P_CRC) begin f_craw <= n_tcrc; f_ck <= 6'd0; end
+		else if (have_bit && !is_stuff && b_tph == P_CRC) f_ck <= f_ck + 6'd1;
+	end
+end
+
+// ---- shadow of the RX raw bit stream (before stuff bits are removed)
+logic [3:0] f_rrun, f_rr_b, f_rr_n;
+logic       f_rrb;
+logic       f_rx_live;             // RX logic ran this cycle and was not cut off
+assign f_rx_live = rx_on & ~op_rx & ~op_rx_stop & ~init;
+always_comb begin
+	f_rr_b = f_rrun;
+	f_rr_n = f_rr_b;
+	if (smode == S_ONES)       f_rr_n = raw_v ? f_rr_b + 4'd1 : 4'd0;
+	else if (smode == S_EQUAL) f_rr_n = (f_rr_b == 4'd0 || raw_v != f_rrb) ? 4'd1 : f_rr_b + 4'd1;
+	if (f_rr_n == 4'd15) f_rr_n = 4'd14;
+end
+always_ff @(posedge clk) begin
+	if (!rst_n || op_rx) begin
+		f_rrun <= 4'd0; f_rrb <= 1'b0;
+	end else if (rx_on && raw_ok) begin
+		// after a flagged stuffing error the receiver starts a new run
+		if (f_rr_n > {1'b0, sn} && smode != 2'd0) f_rrun <= (smode == S_ONES) ? 4'd0 : 4'd1;
+		else f_rrun <= f_rr_n;
+		f_rrb <= raw_v;
+	end
+end
+
+always_comb if (rst_n && f_ok) begin
+	// configuration registers hold what LANE_CFG asks for
+	assert (cmask == f_mask);
+	assert (ctop == f_top);
+	assert ((tcrc & ~cmask) == 32'd0);
+	assert ((rcrc & ~cmask) == 32'd0);
+
+	// CRC: every data bit the CRC covers updates it exactly as the
+	// reference does; a bit in a skipped byte leaves it alone (TX and RX)
+	if (have_bit && !is_stuff && b_tph == P_DATA) begin
+		if (b_tskip == 4'd0) assert (n_tcrc == f_crc_ref(b_tcrc, bit_v, crefl, cw, poly));
+		else                 assert (n_tcrc == b_tcrc);
+	end
+	if (rx_on && !op_rx && !op_crc_reset && d_ok && rsync) begin
+		if (rskip == 3'd0) assert (n_rcrc == f_crc_ref(rcrc, d_v, crefl, cw, poly));
+		else               assert (n_rcrc == rcrc);
+	end
+
+	// CRC append: exactly cw bits, the CRC of the data (inverted when asked),
+	// LSB first when reflected, else MSB first; only for lane tx_crc
+	if (tx_on && tph == P_CRC) begin
+		assert (crc_app);
+		assert (f_ck < cw);
+		assert (cleft == cw - f_ck);
+		assert (tcrc == (crefl ? (f_craw >> f_ck) : ((f_craw << f_ck) & cmask)));
+	end
+	if (have_bit && !is_stuff && b_tph == P_CRC) begin
+		assert (bit_v == (crefl ? f_cv[f_ck[4:0]] : f_cv[5'(cw - 6'd1 - f_ck)]));
+		if (n_tph != P_CRC) assert (f_ck + 6'd1 == cw);
+	end
+
+	// stuffing (TX): the bits on the wire never hold a run longer than N,
+	// counting data, CRC and stuff bits (ones for S_ONES, equal bits for S_EQUAL)
+	if (f_tx_bit && smode != 2'd0) assert (f_nrun <= {1'b0, sn});
+	if (tx_on && smode == S_ONES) begin
+		assert (f_run == {1'b0, run});
+		assert (spend ? (run == sn && !sbit) : (run < sn));
+	end
+	if (tx_on && smode == S_EQUAL) begin
+		assert (f_run == {1'b0, run});
+		if (run != 3'd0) assert (f_rb == runb);
+		assert (spend ? (run == sn && sbit == ~runb) : (run < sn));
+	end
+
+	// stuffing (RX): the bit after N is the stuff bit and never becomes
+	// data; a run longer than N is always reported
+	if (f_rx_live && raw_ok && smode != 2'd0) begin
+		assert (d_ok == (f_rr_b != {1'b0, sn}));
+		if (f_rr_n > {1'b0, sn}) assert (r_err);
+	end
+	if (rx_on && smode != 2'd0) begin
+		assert (f_rrun <= {1'b0, sn});
+		assert (f_rrun == {1'b0, rrun});
+		if (smode == S_EQUAL && rrun != 3'd0) assert (f_rrb == rrunb);
+	end
+
+	// Manchester: the first half of a bit is its complement, the second
+	// half the bit itself, so every bit has its mid-bit transition
+	if (tx_on && code == C_MAN && !ein) assert (half ? (lvl == cur) : (lvl == ~cur));
+	if (tx_on && code == C_MAN && ein) assert (!half);
+
+	// TX: never pops an empty FIFO; never stops without saying why
+	assert (!(tx_pop && tx_empty));
+	if (tx_on && !n_tx_on && !op_abort && !init) assert (t_done || t_err);
+	if (t_done) assert (tx_on && !n_tx_on);
+	if (t_err)  assert (!n_tx_on);
+
+	// RX: no byte outside a running receive, none in the cycle it is
+	// stopped; a stop or init leaves no event behind
+	assert (rx_push == r_byte);
+	if (rx_push) assert (rx_on && !op_rx && !op_rx_stop && !init);
+	if (op_rx_stop || init) assert (!n_rx_on && !r_end && !r_err);
+	if (r_end) assert (rx_on && !n_rx_on);
+end
+
+// the Manchester mid-bit transition, on the line itself
+always_ff @(posedge clk)
+	if (rst_n && f_ok && $past(rst_n) && tx_on && $past(tx_on) && code == C_MAN
+	    && half && !$past(half))
+		assert (lvl != $past(lvl));
+
+// non-vacuity (task 'cover'): each of these must be reachable
+always_ff @(posedge clk) if (rst_n && f_ok) begin
+	cover (have_bit && !is_stuff && b_tph == P_CRC && n_tph == P_END && cw == 6'd5);
+	cover (have_bit && is_stuff && smode == S_ONES);
+	cover (have_bit && is_stuff && smode == S_EQUAL);
+	cover (tx_on && code == C_MAN && half && !$past(half));
+	cover (rx_push && rsync);
+	cover (f_rx_live && raw_ok && f_rr_n > {1'b0, sn} && smode == S_EQUAL);
+	cover (t_done);
+	cover (t_err && !tx_on);
+end
+`endif
+
 endmodule
