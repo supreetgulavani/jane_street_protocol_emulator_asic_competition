@@ -6,9 +6,9 @@
 #                  4-edge reaction, UART bytes out; a few seconds
 #   make prog      compile every programs/*.rfx into build/
 #   make compiler  pytest for the compiler and the reference model
-#   make formal    SymbiYosys proofs: core latency and lane (needs sby + Yices)
+#   make formal    SymbiYosys proofs: core latency, lane, frame buffer (sby + Yices)
 #   make mutate    inject known bugs and check the proofs catch them
-#                  (make mutate ONLY=L for the lane bugs only)
+#                  (ONLY=M core, ONLY=L lane, ONLY=F frame buffer)
 #   make synth     Yosys synthesis check + cell counts
 #   make gl        gate-level suite (needs test/gate_level_netlist.v and PDK_ROOT)
 #   make random    constrained-random programs in lockstep with the model
@@ -62,6 +62,7 @@ compiler:
 formal:
 	-cd formal && sby -f reflex_latency.sby prove reach
 	-cd formal && sby -f reflex_lane.sby prove cover
+	-cd formal && sby -f reflex_frame.sby prove cover
 	cd formal && $(PY) summary.py
 
 mutate:
@@ -92,7 +93,7 @@ verify: lint compiler prog smoke sim formal random
 	@echo "  prog       every program in programs/ compiles"
 	@echo "  smoke      plain-Verilog smoke test passes (no Python)"
 	@echo "  sim        RTL suite passes, lockstep with the reference model"
-	@echo "  formal     latency and lane proofs pass; non-vacuity confirmed for both"
+	@echo "  formal     latency, lane and frame buffer proofs pass; non-vacuity confirmed"
 	@echo "  random     $(SEEDS) random programs x $(CYCLES) cycles, no mismatch"
 	@echo "  not run here: make mutate (about 30 min), make gl (needs a netlist), make synth"
 	@echo "========================================================================"

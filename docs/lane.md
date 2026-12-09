@@ -100,7 +100,11 @@ each time unless a rule access or an RX write takes the port in between. RX
 writes from `addr` with FBUF_RXCNT cleared, and the rule pointer is left on
 `addr`, so `load_mem` then reads the first byte received (a PID). A plain
 `lane tx` / `lane rx`, or a host write of FBUF_TX / FBUF_RX, goes back to
-the FIFO or the host's FBUF setting. The host stages packets in slots
+the FIFO or the host's FBUF setting, from its first byte on. Start a slot
+TX with the lane idle (after `lane done`): unlike a plain `lane tx`, which
+restarts a running frame at once, a slot TX starts the lane only when its
+first byte arrives, and a frame still going out would take the slot's
+first bytes. The host stages packets in slots
 (ACK, NAK, DATA) and can rewrite a slot constant at run time when a DATA
 packet changes length; the rules pick the answer within the bus turnaround
 without the host (`test_frame.fbuf_rule_chosen_slots`).
@@ -225,7 +229,11 @@ length, order and inversion; stuffing never leaves more than N equal bits
 (N ones) on the wire, and RX drops every stuff bit and reports every run
 longer than N; every Manchester bit has its mid-bit transition; TX never
 stops without a done or error event; RX pushes nothing after a stop.
-Results and the lane mutants are in `docs/verification.md`.
+A second proof covers the frame buffer (`formal/reflex_frame.sby`): one
+port user per cycle, the rule never waits, RX and TX bytes neither lost nor
+invented and in address order, `last` on the final byte only, every host
+request served within 6 cycles. Results and the mutants are in
+`docs/verification.md`.
 
 ## Plan
 

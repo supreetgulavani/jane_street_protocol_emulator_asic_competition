@@ -157,3 +157,82 @@ async def fbuf_rule_chosen_slots(dut):
         assert await b.csr_read(I.CSR_FBUF_RXCNT) == 1, "the answer is one byte after the SFD"
         assert await b.fbuf_read(0x500, 1) == [answer], f"PID {pid:#04x}: wrong answer slot"
     assert await b.csr_read(I.CSR_FBUF_TX) == 0 and await b.csr_read(I.CSR_FBUF_RX) == 0
+
+
+STALE = """
+clock 60MHz
+pin td = uio[2] idle 0
+lane code nrz rate 1MHz order lsb tx td
+const PKT = slot 0x100 len 3
+state START:
+  on always: cnt = 1 -> S
+state S:
+  on host_go: lane tx from PKT; cnt--
+  on cnt==0: lane tx -> W
+state W:
+  on lane done: event -> START
+"""
+
+
+@cocotb.test()
+async def fbuf_fifo_tx_cancels_waiting_slot_start(dut):
+    """A slot TX waits for its first byte before the lane starts. If a newer
+    plain 'lane tx' comes first (a rule that stays in its state fires again 2
+    cycles later), the newer one wins: one FIFO byte goes out, and the slot's
+    3 bytes do not follow it. Found by the frame buffer proof
+    (formal/reflex_frame.sby, mutant F6); before the fix the waiting start
+    restarted the lane with the slot frame."""
+    b = Bench(dut)
+    await b.start()
+    await b.fbuf_write(0x100, [0x11, 0x22, 0x33])
+    await b.load(compile_text(STALE))
+    await b.tx_push(0xA5)                     # the byte the plain 'lane tx' sends
+    b.record_fired = True
+    await b.go()
+    t0 = b.cycles
+    try:
+        await b.wait_evt(timeout=5000)
+    except AssertionError:
+        raise AssertionError(f"no EVT; rules fired (cycle, state, rule): {b.fired[:12]}")
+    took = b.cycles - t0
+    fired = [(c, r) for c, s, r in b.fired]
+    assert len(fired) >= 2 and fired[0][1] == 0 and fired[1][1] == 1, fired
+    assert fired[1][0] - fired[0][0] == 2, f"the two lane ops must be 2 cycles apart: {fired}"
+    # one byte at 1 Mbit/s is 480 cycles; the slot's 3 bytes would add 1440
+    assert 480 <= took < 900, f"lane done after {took} cycles: the slot frame was sent too"
+    assert b.error == 0 and await b.errors() == 0
+
+
+AFTER = """
+clock 60MHz
+pin td = uio[2] idle 0
+lane code nrz rate 1MHz order lsb tx td
+const PKT = slot 0x100 len 3
+state S:
+  on host_go: lane tx from PKT -> W1
+state W1:
+  on lane done: event -> F
+state F:
+  on host_go: lane tx -> W2
+state W2:
+  on lane done: event -> S
+"""
+
+
+@cocotb.test()
+async def fbuf_fifo_tx_after_slot_tx(dut):
+    """A plain 'lane tx' from the TX FIFO after a frame sent from a slot: the
+    lane must take its first byte from the FIFO, not from the buffer the
+    slot frame used (the slot choice is cleared by the same rule)."""
+    b = Bench(dut)
+    await b.start()
+    await b.fbuf_write(0x100, [0x11, 0x22, 0x33])
+    await b.load(compile_text(AFTER))
+    await b.clear_flags()
+    await b.go()
+    await b.wait_evt(timeout=5000)                    # 3 slot bytes sent
+    await b.tx_push(0xA5)
+    await b.clear_flags()
+    await b.go()
+    await b.wait_evt(timeout=5000)                    # 1 FIFO byte sent
+    assert b.error == 0 and await b.errors() == 0

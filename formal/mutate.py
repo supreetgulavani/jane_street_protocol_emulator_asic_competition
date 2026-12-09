@@ -6,7 +6,7 @@ bug and PASS on the control and on equivalent mutants (changes that do not
 alter behaviour). A real bug that passes means a property is missing or too
 weak: this is how a vacuous or tautological property gets found.
 
-    cd formal && python3 mutate.py [M|L]  (M core, L lane, default both; proof first, then BMC from reset to confirm each catch; a few minutes with Yices)
+    cd formal && python3 mutate.py [M|L]  (M core, L lane, F frame buffer, default all; proof first, then BMC from reset to confirm each catch; a few minutes with Yices)
 """
 import re
 import shutil
@@ -19,7 +19,7 @@ R=Path(__file__).resolve().parent.parent
 # whitespace (indentation, tabs vs spaces, spacing around operators), so
 # re-indenting the RTL does not break this script. Each original must match
 # exactly once, or the script stops before running any proof.
-CORE='reflex_latency.sby'; LANE='reflex_lane.sby'
+CORE='reflex_latency.sby'; LANE='reflex_lane.sby'; FRAME='reflex_frame.sby'
 # A 4th element names the .sby file that must catch the bug (default CORE).
 muts={
  "M0 no change (control: must NOT be caught)": ("reflex_io.sv", "`default_nettype none", "`default_nettype none"),
@@ -45,6 +45,18 @@ muts={
  "L8 Manchester halves not complemented": ("reflex_lane.sv", "C_MAN:   begin n_lvl = ~bit_v; n_cur = bit_v; end", "C_MAN:   begin n_lvl = bit_v; n_cur = bit_v; end", LANE),
  "L9 TX underrun stops silently": ("reflex_lane.sv", "n_tx_on = 1'b0; t_err = 1'b1;          // underrun: stop", "n_tx_on = 1'b0;", LANE),
  "L10 RX byte still pushed in the cycle of rx_stop": ("reflex_lane.sv", "n_rx_on = 1'b0; rx_push = 1'b0; r_byte = 1'b0;", "n_rx_on = 1'b0; r_byte = 1'b0;", LANE),
+ # frame buffer proof (reflex_frame.sby)
+ "F0 no change (control: must NOT be caught)": ("reflex_frame.sv", "`default_nettype none", "`default_nettype none", FRAME),
+ "F1 RX holding register not emptied when written": ("reflex_frame.sv", "if (g_w) wpend <= 1'b0;", "", FRAME),
+ "F2 RX byte written one address too far": ("reflex_frame.sv", "waddr  <= rbase + rx_cnt[10:0];", "waddr  <= rbase + rx_cnt[10:0] + 11'd1;", FRAME),
+ "F3 TX 'last' on the second-to-last byte": ("reflex_frame.sv", "tlast_q <= (tleft == 12'd1);", "tlast_q <= (tleft == 12'd2);", FRAME),
+ "F4 TX prefetch skips a byte": ("reflex_frame.sv", "tptr    <= tptr + 11'd1;", "tptr    <= tptr + 11'd2;", FRAME),
+ "F5 rule access waits for an RX write": ("reflex_frame.sv", "assign g_rule   = rule_acc;", "assign g_rule   = rule_acc & ~wpend;", FRAME),
+ "F6 stale slot start survives a FIFO TX": ("reflex_frame.sv", "if (is_tx && !slot) begin tsel <= 1'b0; go_pend <= 1'b0; end", "if (is_tx && !slot) begin tsel <= 1'b0; end", FRAME),
+ "F7 no new host prefetch after a host write": ("reflex_frame.sv", "if (g_hw) begin hwpend <= 1'b0; hrreq <= 1'b1; end", "if (g_hw) begin hwpend <= 1'b0; end", FRAME),
+ "F8 host read and host write granted together": ("reflex_frame.sv", "assign g_hr     = ~g_rule & ~g_w & ~g_t & ~g_hw & hrreq;", "assign g_hr     = ~g_rule & ~g_w & ~g_t & hrreq;", FRAME),
+ "F9 old frame's prefetch kept on a slot restart": ("reflex_frame.sv", "if (g_t) rd_who <= W_NONE;       // a prefetch of the old frame: dropped", "", FRAME),
+ "F10 plain TX after a slot TX takes its first byte from the buffer": ("reflex_frame.sv", "assign tx_buf = tx_cfg[31] | (tsel & ~(is_tx & ~slot));", "assign tx_buf = tx_cfg[31] | tsel;", FRAME),
 }
 
 def anchor(code):
@@ -66,13 +78,13 @@ for name,(f,a,b,*sb) in muts.items():
     except SystemExit as e:
         sys.exit(f"{name}: {f}: {e}")
 
-# optional argument: run only mutations whose name starts with it (M or L)
+# optional argument: run only mutations whose name starts with it (M, L or F)
 only = sys.argv[1] if len(sys.argv) > 1 else ''
 bad = 0
 for name,(f,a,b,*sb) in muts.items():
     if not name.startswith(only): continue
     d=Path(tempfile.mkdtemp(prefix='reflex_mut_'))
-    shutil.copytree(R/'src',d/'src'); shutil.copytree(R/'formal',d/'formal',ignore=shutil.ignore_patterns('reflex_latency_*','reflex_lane_*'))
+    shutil.copytree(R/'src',d/'src'); shutil.copytree(R/'formal',d/'formal',ignore=shutil.ignore_patterns('reflex_latency_*','reflex_lane_*','reflex_frame_*'))
     s=(d/'src'/f).read_text(); (d/'src'/f).write_text(mutate(s,a,b))
     # 1. k-induction proof (seconds). If it passes, the mutant is provably
     #    harmless to every property: NOT CAUGHT.

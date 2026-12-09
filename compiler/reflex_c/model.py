@@ -299,7 +299,7 @@ class Model:
         f_slot_tx = a_exec and a_mem == I.M_PTR and a_lane in (I.L_TX, I.L_TX_CRC)
         ln_exec = (a_exec and not f_slot_tx) or f_go
         ln_op = (I.L_TX_CRC if s.frame.go_crc else I.L_TX) if f_go else a_lane
-        fb_tx, fb_rx = s.frame.tx_buf(), s.frame.rx_buf()
+        fb_tx, fb_rx = s.frame.tx_buf(a_exec, a_mem, a_lane), s.frame.rx_buf()
         ln_pop, ln_push, ln_byte, ln_ev = s.lane.step(
             s.lane_cfg, s.lane_period, s.crc_poly, s.crc_init, s.crc_residue, s.lane_sync,
             ln_exec, ln_op, init,
@@ -1086,8 +1086,10 @@ class Frame:
     def sr_load(self):
         return self.rd_who == self.W_RULE
 
-    def tx_buf(self):
-        return 1 if ((self.tx_cfg >> 31) & 1) or self.tsel else 0
+    def tx_buf(self, exec_=False, mem_op=0, lane_op=0):
+        # a plain TX op clears tsel and already takes its first byte from the FIFO
+        plain_tx = exec_ and lane_op in (I.L_TX, I.L_TX_CRC) and mem_op != I.M_PTR
+        return 1 if ((self.tx_cfg >> 31) & 1) or (self.tsel and not plain_tx) else 0
 
     def rx_buf(self):
         return 1 if ((self.rx_cfg >> 31) & 1) or self.rsel else 0
@@ -1168,6 +1170,7 @@ class Frame:
             n["go_pend"] = 0
         if is_tx and not slot:
             n["tsel"] = 0
+            n["go_pend"] = 0       # a newer FIFO TX cancels a waiting slot start
         if is_rx and not slot:
             n["rsel"] = 0
         if is_tx and slot:

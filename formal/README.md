@@ -1,8 +1,9 @@
 # Formal proofs
 
     make formal          # SymbiYosys + Yosys + Yices (all in the OSS CAD Suite)
-    make mutate          # check the proofs catch 19 known bugs, with a trace from reset
+    make mutate          # check the proofs catch 29 known bugs, with a trace from reset
     make mutate ONLY=L   # only the 10 lane bugs (about a minute)
+    make mutate ONLY=F   # only the 10 frame buffer bugs (about 2 minutes)
 
 `make formal` ends with a summary (`formal/summary.py`) that says what each
 result means and prints `formal: ALL GOOD` or `formal: PROBLEM`. Read that,
@@ -46,7 +47,8 @@ proof passed while proving nothing (see the bug log in
 `docs/verification.md`).
 
 **make mutate** runs `mutate.py`: it injects 9 known bugs and 2 controls one
-at a time into the core proof, and 10 bugs and 1 control into the lane proof. The proof must pass on the control and on the equivalent mutant.
+at a time into the core proof, 10 bugs and 1 control into the lane proof,
+and 10 bugs and 1 control into the frame buffer proof. The proof must pass on the control and on the equivalent mutant.
 On each real bug it must fail, and BMC from reset (task `bmc`, up to 20
 cycles) must then find a real failing trace; a failed induction step alone
 does not count. Takes about 30 minutes. Run it after any change to the RTL or the properties.
@@ -84,7 +86,37 @@ reached by a trace from reset. **bmc** (30 cycles) is for `make mutate`.
 The lane proof found one problem: the compiler accepted `stuff equal 1`,
 which no frame can meet. It now refuses it.
 
-Not proven formally (tested in simulation only): the frame buffer, host
-port framing, timer arithmetic, data-path ops, compiler correctness, the
+## Frame buffer proof
+
+`reflex_frame.sby` checks `src/reflex_frame.sv` on its own (task **prove**,
+k-induction depth 10, about 2 seconds). The memory returns any byte on
+every read, so the proof covers the port, addresses, order and counts, not
+stored values. Inputs are free within the pacing the rest of the chip
+guarantees: a rule executes at most every other cycle (core proof, busy
+windows); the lane moves at most one byte every 2 cycles; host strobes are
+at least 64 cycles apart (a host frame is at least 320); a slot TX is
+started with the lane idle (a program rule). A free constant `f_slow` adds
+"the lane moves at most one byte every 8 cycles" for the bounded waits:
+without it, rules using the memory every other cycle plus lane traffic both
+ways can leave the host no cycle at all.
+
+| Property | Statement |
+|---|---|
+| One port | at most one user per cycle; never a read and a write at once |
+| Rule never waits | a rule's `load_mem` / `store_mem` happens in its own cycle at the rule pointer; a load's byte reaches `sr` the next cycle |
+| RX | bytes accepted since the frame began = bytes written + the one waiting: none lost, none invented; they land at base, base+1, ... in order; at most 2048 per frame |
+| TX | the lane gets exactly the frame's length in bytes, from base, base+1, ... in order, `last` on the final byte and only there; the pointer and count always agree |
+| Slot start | `go` only with the slot's first byte in hand; a plain TX cancels a waiting slot start |
+| Plain TX source | a plain `lane tx` takes its bytes, the first included, from the FIFO (or FBUF_TX when the host set it), never from an older slot |
+| Host (slow lane) | a host write waits at most 6 cycles, a host read prefetch at most 6, a TX prefetch at most 3 (each bound reached: cover); a host write is never overwritten before it is stored; a read strobe returns the byte at the host pointer |
+
+**cover** (depth 90): 9 cover points, including each wait bound reached
+exactly. **bmc** (80 cycles) is for `make mutate`.
+
+The frame buffer proof found two RTL bugs in the slot logic (bug log 19
+and 20 in `docs/verification.md`), both fixed.
+
+Not proven formally (tested in simulation only): what the frame buffer
+stores, host port framing, timer arithmetic, data-path ops, compiler correctness, the
 lane's bit timing and Manchester receive decoding (the lane proof covers
 what is sent, and the bit stream after decoding).

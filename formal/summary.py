@@ -72,6 +72,22 @@ else:
     print(f"  lane non-vacuity    BAD   cover ended with {cover or 'no result'}: some")
     print("                            property can never trigger")
 
+frame, _ = result("prove", "reflex_frame")
+fcover, _ = result("cover", "reflex_frame")
+if frame == "PASS":
+    print("  frame buffer proof  PASS  one port user per cycle, rule never waits, RX and")
+    print("                            TX bytes neither lost nor invented and in order,")
+    print("                            host served within 6 cycles (slow lane)")
+else:
+    ok = False
+    print(f"  frame buffer proof  BAD   prove ended with {frame or 'no result'}")
+    print("                            (see formal/reflex_frame_prove/)")
+if fcover == "PASS":
+    print("  frame non-vacuity   OK    every cover point reached, wait bounds are tight")
+else:
+    ok = False
+    print(f"  frame non-vacuity   BAD   cover ended with {fcover or 'no result'}")
+
 print("-" * 72)
 print("formal: ALL GOOD" if ok else "formal: PROBLEM, see above")
 print("=" * 72)

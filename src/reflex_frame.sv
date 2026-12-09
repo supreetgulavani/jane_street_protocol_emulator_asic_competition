@@ -78,7 +78,9 @@ logic        slot, is_tx, is_rx;
 assign slot   = exec & (mem_op == M_PTR);
 assign is_tx  = exec & ((lane_op == L_TX) | (lane_op == L_TX_CRC));
 assign is_rx  = exec & (lane_op == L_RX);
-assign tx_buf = tx_cfg[31] | tsel;
+// a plain TX op (no slot) clears tsel, and its own first byte must already
+// come from the FIFO: tsel is cleared only at the end of that cycle
+assign tx_buf = tx_cfg[31] | (tsel & ~(is_tx & ~slot));
 assign rx_buf = rx_cfg[31] | rsel;
 assign go     = go_pend & bvalid & ~(exec & (lane_op != 3'd0));
 
@@ -167,7 +169,9 @@ always_ff @(posedge clk) begin
 		if (rd_data) begin hptr <= hptr + 11'd1; hrreq <= 1'b1; end
 		// lane ops of the executing rule: with 'ptr' in the same rule, a slot
 		if (go || (exec && lane_op == L_ABORT)) go_pend <= 1'b0;
-		if (is_tx && !slot) tsel <= 1'b0;
+		// a newer TX op from the FIFO also cancels a slot start still waiting
+		// for its first byte (found by the frame buffer proof)
+		if (is_tx && !slot) begin tsel <= 1'b0; go_pend <= 1'b0; end
 		if (is_rx && !slot) rsel <= 1'b0;
 		if (is_tx && slot) begin
 			tptr    <= cval[10:0];
@@ -260,6 +264,183 @@ RM_IHPSG13_1P_256x64_c2_bm_bist u_sram (
 	.A_BIST_DIN (64'd0),
 	.A_BIST_BM  (64'd0)
 );
+`endif
+
+`ifdef FORMAL_FRAME
+// ================================================== frame buffer proof
+// formal/reflex_frame.sby checks this module on its own; the memory returns
+// any byte on every read (the FORMAL branch above), so the proof is about
+// who gets the port, which address each byte goes to or comes from, and
+// that nothing is lost or invented. Every input is free in every cycle,
+// within the pacing the rest of the chip guarantees:
+//   * exec lasts one cycle and is followed by a fetch (core proof: "exact
+//     busy windows"), so it never comes in two cycles in a row;
+//   * the lane pushes or pops at most one byte every 2 cycles (a byte is 8
+//     bits of at least one cycle; a short first byte still has 1 bit);
+//   * host strobes come at least 64 cycles apart (each is a whole host
+//     frame: at least 40 TCK periods, and TCK is at most clk/8, so 320);
+//   * a slot TX ('lane tx from S') is started with the lane idle, so the
+//     lane pops nothing until 'go' starts it. A program rule (docs/lane.md):
+//     started while a frame is still going out, that frame would take the
+//     slot's first bytes before 'go' restarts the lane.
+// The safety properties hold under exactly that. The bounded waits need one
+// more fact, so they are checked only in traces where f_slow is set (a free
+// constant): the lane moves at most one byte every 8 cycles, true inside a
+// frame at any bit rate. Without it the port can be over-subscribed: rules
+// using the memory every other cycle plus a byte each way every 2 cycles
+// leave no cycle for the host, which then waits as long as that lasts.
+
+logic f_pv;
+initial f_pv = 1'b0;
+always_ff @(posedge clk) f_pv <= 1'b1;
+
+logic f_exec_q, f_push_q, f_pop_q;
+(* anyconst *) logic f_slow;
+logic [3:0] f_pgap, f_ogap;        // cycles since the last push / pop, saturating
+logic [6:0] f_hgap;                // cycles since the last host strobe, saturating
+logic f_hstrobe;
+assign f_hstrobe = wr_addr | wr_data | rd_data | wr_tx | wr_rx;
+always_ff @(posedge clk) begin
+	f_exec_q <= exec;
+	f_push_q <= b_push;
+	f_pop_q  <= b_pop;
+	f_hgap   <= f_hstrobe ? 7'd0 : ((f_hgap == 7'd127) ? f_hgap : f_hgap + 7'd1);
+	f_pgap   <= b_push ? 4'd0 : ((f_pgap == 4'd15) ? f_pgap : f_pgap + 4'd1);
+	f_ogap   <= b_pop  ? 4'd0 : ((f_ogap == 4'd15) ? f_ogap : f_ogap + 4'd1);
+end
+initial begin f_hgap = 7'd127; f_pgap = 4'd15; f_ogap = 4'd15; end
+
+always_comb begin
+	if (!f_pv) assume (!rst_n);
+	else       assume (rst_n);
+	if (f_pv && f_exec_q) assume (!exec);
+	if (f_pv && f_push_q) assume (!b_push);
+	if (f_pv && f_pop_q)  assume (!b_pop);
+	if (f_hgap < 7'd64) assume (!f_hstrobe);
+	if (f_slow && f_pgap < 4'd7) assume (!b_push);
+	if (go_pend) assume (!b_pop);
+	if (f_slow && f_ogap < 4'd7) assume (!b_pop);
+	assume ($onehot0({wr_addr, wr_data, rd_data, wr_tx, wr_rx}));
+end
+
+// ---- RX: bytes written since the frame began, and the expected address
+logic [11:0] f_wr;
+logic        f_rx_start, f_tx_start;
+assign f_rx_start = wr_rx | (is_rx & slot);
+assign f_tx_start = wr_tx | (is_tx & slot);
+always_ff @(posedge clk)
+	if (!rst_n || f_rx_start) f_wr <= 12'd0;
+	else if (g_w)             f_wr <= f_wr + 12'd1;
+
+// ---- TX: the frame's base and length, bytes handed to the lane, and the
+// address each prefetched byte came from
+logic [10:0] f_tbase, f_raddr, f_baddr;
+logic [11:0] f_tlen, f_tn;
+logic        f_tdrop;              // the prefetch now returning belongs to an old frame
+always_ff @(posedge clk) begin
+	if (!rst_n) begin
+		f_tbase <= 11'd0; f_tlen <= 12'd0; f_tn <= 12'd0;
+	end else if (wr_tx) begin
+		f_tbase <= wdata[10:0]; f_tlen <= wdata[22:11]; f_tn <= 12'd0;
+	end else if (is_tx && slot) begin
+		f_tbase <= cval[10:0]; f_tlen <= {7'd0, cval[15:11]}; f_tn <= 12'd0;
+	end else if (b_pop && bvalid) f_tn <= f_tn + 12'd1;
+	if (g_t) f_raddr <= m_addr;
+	if (rd_who == W_TX) f_baddr <= f_raddr;
+end
+
+// ---- host: where the byte in hdata came from; how long requests wait
+logic [10:0] f_hdaddr, f_hraddr;
+logic [3:0]  f_hw_wait, f_hr_wait, f_t_wait;
+always_ff @(posedge clk) begin
+	if (g_hr) f_hraddr <= m_addr;
+	if (rd_who == W_HOST) f_hdaddr <= f_hraddr;
+	if (!rst_n) f_hdaddr <= 11'd0;     // hdata and hptr both reset to 0
+	if (!rst_n) begin
+		f_hw_wait <= 4'd0; f_hr_wait <= 4'd0; f_t_wait <= 4'd0;
+	end else begin
+		f_hw_wait <= (hwpend && !g_hw) ? f_hw_wait + 4'd1 : 4'd0;
+		f_hr_wait <= (hrreq && !g_hr)  ? f_hr_wait + 4'd1 : 4'd0;
+		f_t_wait  <= (treq && !g_t)    ? f_t_wait + 4'd1  : 4'd0;
+	end
+end
+
+always_comb if (rst_n && f_pv) begin
+	// one port: at most one user per cycle, never a read and a write at once
+	assert ($onehot0({g_rule, g_w, g_t, g_hw, g_hr}));
+	assert (!(m_ren && m_wen));
+	// the executing rule never waits: its access happens in its own cycle,
+	// at the rule pointer, and a load's byte reaches sr in the next
+	if (rule_acc) begin
+		assert (g_rule && m_addr == rptr);
+		assert (mem_op == M_LOAD ? (m_ren && !m_wen) : (m_wen && m_din == sr_n));
+	end
+	assert (sr_load == (rd_who == W_RULE));
+
+	// RX: no byte lost and none invented: every byte accepted since the
+	// frame began is either written or waiting in the holding register;
+	// they land at base, base+1, ... in order; never more than 2048
+	assert (rx_cnt <= 12'd2048);
+	assert (f_wr + {11'd0, wpend} == rx_cnt);
+	if (g_w) assert (m_addr == rbase + f_wr[10:0] && m_din == wbyte);
+	if (b_push && rx_buf && rx_cnt != 12'd2048 && !f_rx_start) assert (!wpend || g_w);
+
+	// TX: the lane gets exactly the frame's length in bytes, from base,
+	// base+1, ... in order, with 'last' on the final byte and only there
+	assert (f_tn <= f_tlen);
+	// a fetch is asked for only with nothing in hand or on the way, and
+	// bytes left to fetch
+	if (treq) assert (!bvalid && rd_who != W_TX && tleft != 12'd0);
+	if (rd_who == W_TX) assert (!bvalid);
+	if (bvalid) begin
+		assert (f_tn < f_tlen);
+		assert (f_baddr == f_tbase + f_tn[10:0]);
+		assert (blast == (f_tn + 12'd1 == f_tlen));
+	end
+	// bytes still to fetch + handed over + in hand + on the way = length
+	assert (tleft + f_tn + {11'd0, bvalid} + {11'd0, rd_who == W_TX} == f_tlen);
+	if (g_t) assert (m_addr == f_tbase + f_tn[10:0] + {10'd0, bvalid});
+	assert (tptr == f_tbase + f_tn[10:0] + {10'd0, bvalid} + {10'd0, rd_who == W_TX});
+	// a slot TX starts the lane only with the slot's first byte in hand
+	if (go) assert (bvalid && f_tn == 12'd0 && tsel);
+	if (go_pend) assert (tsel && f_tn == 12'd0);
+	// a plain TX op takes its bytes, the first one included, from the FIFO
+	// (or from FBUF_TX when the host set it), never from an older slot
+	if (is_tx && !slot) assert (tx_buf == tx_cfg[31]);
+
+	// host (with the lane at most one byte every 8 cycles): requests are
+	// served within a few cycles whatever the rules do, so a write is never
+	// overwritten before it is stored, and a read strobe returns the byte
+	// at the host pointer
+	if (f_slow) begin
+		if (wr_data) assert (!hwpend || g_hw);
+		assert (f_hw_wait <= 4'd6);
+		assert (f_hr_wait <= 4'd6);
+		assert (f_t_wait  <= 4'd3);
+		// (induction helpers: how long a request can have been waiting,
+		// and that the prefetched byte is the one at hptr once all is done)
+		if (hwpend) assert (f_hgap == {3'd0, f_hw_wait});
+		if (hrreq && !hwpend) assert (f_hgap <= 7'd14);
+		if (rd_who == W_HOST && !hrreq && !hwpend) assert (f_hraddr == hptr);
+		if (rd_who != W_HOST && !hrreq && !hwpend) assert (f_hdaddr == hptr);
+		// so the prefetch has landed before the next host read strobe
+		if (rd_data) assert (!hrreq && rd_who != W_HOST && f_hdaddr == hptr);
+	end
+end
+
+// non-vacuity (task 'cover')
+always_ff @(posedge clk) if (rst_n && f_pv) begin
+	cover (b_pop && bvalid && blast && f_tlen == 12'd3);          // a 3-byte frame sent
+	cover (g_w && f_wr == 12'd2 && rule_acc == 1'b0);             // 3rd RX byte written
+	cover (wpend && g_rule);                                       // RX write delayed by a rule
+	cover (rd_data && f_hdaddr == 11'd5);                          // host read of address 5
+	cover (go && go_crc);                                          // slot TX with CRC started
+	cover (b_push && rx_buf && rx_cnt == 12'd3);                 // 4th RX byte accepted (2048 is proven, too deep to cover)
+	// the wait bounds are reached, so they are the worst case, not loose
+	cover (f_slow && f_hw_wait == 4'd6);
+	cover (f_slow && f_hr_wait == 4'd6);
+	cover (f_slow && f_t_wait == 4'd3);
+end
 `endif
 
 endmodule

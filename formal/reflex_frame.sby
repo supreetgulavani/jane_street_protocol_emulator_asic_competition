@@ -1,0 +1,35 @@
+# Frame buffer proof: reflex_frame on its own, for every rule op, lane push
+# and pop, and host access sequence, within the pacing the rest of the chip
+# guarantees (see the `ifdef FORMAL_FRAME block at the end of
+# src/reflex_frame.sv). The memory returns any byte on every read.
+#
+# Properties: one port user per cycle; the rule never waits; RX bytes are
+# neither lost nor invented and land in order, at most 2048 per frame; the
+# lane gets exactly the frame's length from consecutive addresses with
+# 'last' on the final byte; a slot TX starts only with its first byte;
+# host writes are never overwritten; every request is served within a few
+# cycles; a host read returns the byte at the host pointer.
+#
+# Task 'cover' is the non-vacuity check. Task 'bmc' is for make mutate.
+[tasks]
+prove
+cover
+bmc
+
+[options]
+prove: mode prove
+prove: depth 10
+cover: mode cover
+cover: depth 90
+bmc: mode bmc
+bmc: depth 80
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -formal -sv -DFORMAL -DFORMAL_FRAME reflex_frame.sv
+prep -top reflex_frame
+
+[files]
+../src/reflex_frame.sv

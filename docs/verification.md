@@ -30,6 +30,15 @@ each layer is there to catch what the others cannot.
    on TX and RX, the Manchester mid-bit transition, and that TX never stops
    silently and RX never pushes after a stop. It has its own cover task and
    10 lane mutants, and it found one real problem (bug log 18).
+   A third proof covers the frame buffer on its own (any rule, lane and
+   host traffic within the pacing the rest of the chip guarantees): one
+   port user per cycle, the rule never waits, RX and TX bytes are neither
+   lost nor invented and go to and from consecutive addresses, at most
+   2048 per frame, `last` on exactly the final byte, and every host request
+   served within 6 cycles while the lane moves at most a byte every 8
+   cycles. It found the first two design errors in the RTL (bug log 19 and
+   20), now fixed in the RTL and the reference model, with a directed test
+   and a mutant each.
 
 2. **The compiler as a static timing checker.** Because the reaction time
    is fixed, a datasheet requirement can be written on a rule
@@ -89,7 +98,9 @@ each layer is there to catch what the others cannot.
    error in the RTL, and why that is weaker news than it sounds.
 
 **Not verified:** analogue behaviour on real wires (10BASE-T magnetics
-and comparator, USB edge rates); the frame buffer, the host port
+and comparator, USB edge rates); the frame buffer's data values (the
+proof models the memory as returning any byte: it covers addresses,
+order, counts and the port, not what is stored), the host port
 framing, timer arithmetic, data-path ops and the compiler by proof (tested
 only); the lane's bit timing and Manchester receive decoding by proof (the
 lane proof covers what is sent and the bit stream after decoding). No coverage numbers have been measured.
@@ -125,14 +136,14 @@ are run separately.
 
 | Layer | Tool | Result |
 |---|---|---|
-| Lint | Verilator `-Wall` | clean (7 Dec 2026) |
+| Lint | Verilator `-Wall` | clean (9 Dec 2026) |
 | Compiler + reference model | pytest | 52 of 52 pass (8 Dec 2026, with the `stuff equal 1` refusal and the smoke-image check) |
 | Smoke test, plain Verilog | Icarus, IHP SRAM macro model | pass (8 Dec 2026): ID, 20 of 20 edges answered in 4 clock edges, 2 UART bytes correct with a 521-clock bit (520.8 nominal). Fails as it should with one synchronizer flop removed (20 errors) |
-| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 92 of 92 pass (7 Dec 2026, with `test_eth`) |
+| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 94 of 94 pass (9 Dec 2026, with the two frame buffer tests for bugs 19 and 20) |
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
-| Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 8 Dec 2026 (`make verify`): 80 074 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
-| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. `make mutate` re-run on 8 Dec 2026 RTL: 9 of 9 bugs caught with traces from reset, both controls pass. Lane proof (8 Dec): **proven**, 8 of 8 cover points reached, 10 of 10 lane bugs caught from reset, control passes. The frame buffer has no proof yet (see Next) |
+| Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (8 Dec): **proven**, 8 of 8 cover points reached. Full `make mutate` on 9 Dec 2026 RTL (d252e78): 19 of 19 bugs caught with traces from reset (9 core, 10 lane), all 3 controls pass. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached, 10 of 10 frame-buffer bugs caught from reset, control passes |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | 86 of 86 pass at commit cb49b38 (7 Dec 2026, before `test_eth`), 89 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
@@ -194,7 +205,7 @@ Suite (2026-11-30 build). Z3 needed hours for the same problems.
 |---|---|---|
 | `prove` (k-induction, depth 6) | **pass**: base case and induction | 14 s |
 | `reach` (non-vacuity, must fail) | fails as required: a trace from reset in which the headline trigger fires and its response is checked, at step 10 | 62 s |
-| `make mutate` (9 deliberate bugs + 2 controls; re-run 8 Dec 2026) | every bug caught with a failing trace from reset; the control and the equivalent mutant pass the proof | about 30 min |
+| `make mutate` (9 deliberate bugs + 2 controls; re-run 9 Dec 2026 with the lane cases) | every bug caught with a failing trace from reset; the control and the equivalent mutant pass the proof | about 30 min |
 
 The headline property holds for **every** rule program (memory returns any
 word) and **every** host behaviour (host outputs free): an edge first sampled
@@ -267,6 +278,45 @@ variable index for the feedback bit; the RTL uses a width mask and a
 one-hot top bit, registered from LANE_CFG. Both are checked: the registers
 must hold exactly the mask and top bit the width asks for.
 
+### Frame buffer proof
+
+`formal/reflex_frame.sby` checks `reflex_frame` alone; the memory returns
+any byte on every read, so the proof is about the port, addresses, order
+and counts, not stored values. Every input is free in every cycle within
+the pacing the rest of the chip guarantees: a rule executes at most every
+other cycle (EXEC, then READY or FETCH: the core proof's busy windows), the
+lane moves at most one byte every 2 cycles, host strobes are at least 64
+cycles apart (each is a whole host frame, at least 320), and a slot TX is
+started with the lane idle (a program rule, `docs/lane.md`). The bounded
+waits are checked only when the lane moves at most one byte every 8 cycles
+(true inside a frame at any bit rate). Without that the port can be
+over-subscribed: rules using the memory every other cycle plus a byte each
+way every 2 cycles leave no cycle for the host, which then waits as long as
+that lasts. Run 9 Dec 2026, Yices 2.8.0.
+
+| Task | Result | Time |
+|---|---|---|
+| `prove` (k-induction, depth 10) | **pass** | 2 s |
+| `cover` (non-vacuity, depth 90) | all 9 reached: a 3-byte frame sent to its last byte, the 3rd RX byte written, an RX write delayed by a rule, a host read at address 5, a slot TX with CRC started, a 4th RX byte accepted, and each wait bound reached exactly (host write 6, host read 6, TX prefetch 3 cycles), so the bounds are the worst case | 5 s, steps 4 to 67 |
+| `make mutate ONLY=F` (10 bugs + 1 control) | every bug caught with a failing trace from reset; the control passes | about 2 min |
+
+| Mutation | Caught by | Trace from reset |
+|---|---|---|
+| F1 RX holding register not emptied when written | no RX byte lost or invented | step 4 |
+| F2 RX byte written one address too far | RX order | step 3 |
+| F3 TX `last` on the second-to-last byte | `last` on the final byte only | step 4 |
+| F4 TX prefetch skips a byte | TX order | step 3 |
+| F5 rule access waits for an RX write | the rule never waits | step 3 |
+| F6 stale slot start survives a FIFO TX (bug 19) | slot start | step 4 |
+| F7 no new host prefetch after a host write | host read returns the byte at the pointer | step 3 |
+| F8 host read and host write granted together | one port user | step 67 |
+| F9 old frame's prefetch kept on a slot restart | TX order and count | step 3 |
+| F10 plain TX after a slot TX takes its first byte from the buffer (bug 20) | plain TX source | step 3 |
+| F0 no change (control) | not caught, correctly | (proof passes) |
+
+The 2048-byte RX limit is proven but not covered: reaching it takes 2048
+pushes, beyond any bounded search; the cover point is a smaller frame.
+
 ## Bug log
 
 | # | Bug | Caught by | Kind |
@@ -288,6 +338,8 @@ must hold exactly the mask and top bit the width asks for.
 | 15 | USB device: the receiver was re-armed during SE0; the SE0-to-J edge and the J that followed decoded as SYNC, and the next token was lost | USB host model (status stage missing) | program |
 | 16 | JTAG target model checked "TMS/TDI do not change while TCK is high" instead of hold time after the rising edge | review of a failing test | bus model |
 | 17 | 10BASE-T test: the host program and the test body drove the CSR port at once, corrupting frames | a transmit test that hung once reports started | bench |
+| 19 | A slot TX waits for its first byte before the lane starts. A plain `lane tx` within those 2 to 3 cycles (a rule that stays in its state fires again 2 cycles later) cleared the slot choice but not the waiting start, so the start then restarted the lane with the slot frame on top of the newer one. Fixed: a plain TX op also cancels the waiting start (`reflex_frame.sv`, `model.py`); `test_frame.fbuf_fifo_tx_cancels_waiting_slot_start` | frame buffer proof (base case: a trace from reset) | RTL |
+| 20 | A plain FIFO `lane tx` after a slot TX took its first byte from the frame buffer: the slot choice is cleared at the end of the rule's cycle, and the lane reads its first byte in that cycle. The buffer had nothing, so the lane underran and stopped with an error. No program in `programs/` does a FIFO TX after a slot TX. Fixed: the source switches in the same cycle; `test_frame.fbuf_fifo_tx_after_slot_tx` | the directed test written for bug 19, then a frame buffer property and mutant F10 | RTL |
 | 18 | The compiler accepted `stuff equal 1`, which no frame can meet: a stuff bit is due after every bit, stuff bits included, and the run on the wire then grows without limit. No program used it; the compiler now refuses it | lane proof (TX run limit, induction step) | compiler |
 
 Rows 14 to 17 are the ones recorded since 1 Dec; the protocol work of 2 to
@@ -305,10 +357,12 @@ Design changes that came out of verification:
 Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
 non-vacuity check 1, mutation check 3 (all in the proof itself), lane proof 1
 (a compiler range, bug 18), RTL tests and lockstep 1 (bug 13, an RTL bug introduced while moving the code, not a design
-error). **No design error in the RTL has been found by these layers.** That is
-weaker news than it sounds: the RTL and the reference model were written by the same
-author from the same document on the same day (`docs/ai_tools.md`), so
-lockstep agreement was likely. The protocol models and checkers are the
+error), frame buffer proof 2 (bugs 19 and 20, both design errors in the
+RTL, in the slot logic added on 3 Dec). Until the frame buffer proof, no
+design error in the RTL had been found. Lockstep could not have found 19 or
+20: the reference model had the same behaviour, because the RTL and the
+model were written by the same author from the same document on the same
+day (`docs/ai_tools.md`). The protocol models and checkers are the
 independent evidence; gate-level simulation and real devices are still to come.
 
 ## Defects from the 25 Nov review
@@ -334,9 +388,10 @@ comparison could not see them; each fix below came with a test that does.
 
 ## Next, in order
 
-1. Frame-buffer lemmas: a rule access and a host access in the same
-   cycle are both served, no RX byte is lost, nothing is written past the
-   end of the buffer, the host is always served eventually.
+1. A slot TX started while a frame is still going out lets that frame
+   take the slot's first bytes before `go` (a program rule for now, an
+   assumption of the frame buffer proof). Decide whether to make the slot
+   TX abort the lane at once, as a plain `lane tx` restarts it.
 2. Better random generator: in the 40-seed run a seed exercised a median of
    9 of its 32 rules, and one exercised none (the program gets stuck in a
    state whose triggers never come). Bias next states towards unvisited
