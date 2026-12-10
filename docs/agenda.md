@@ -46,7 +46,7 @@ harden check (setup and hold).
   +92 ppm. Recommend an external oscillator in `docs/info.md`.
 - [ ] Document that the program must be reloaded after the design is
   deselected.
-- [ ] Refresh `docs/hardening.md` after the a8f4598 harden (bug 20 added a
+- [x] Refresh `docs/hardening.md` after the a8f4598 harden (07250d3: 1.33 ns setup, 0.10 ns hold) (bug 20 added a
   combinational path into the lane; hold slack was 0.10 ns).
 
 ## Verification

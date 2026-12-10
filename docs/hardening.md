@@ -16,11 +16,19 @@ and in the netlist the two outputs need not switch in the same instant; the RTL
 switches both at once. JTAG samples on the rising edge, so the model now
 checks setup before it and hold (100 ns) after it instead.
 
+Latest harden (9 Dec, 07250d3: the frame buffer proof fixes, bugs 19 and
+20): precheck, gate-level test and routing pass; 20 786 standard cells, 39.8%
+used; worst setup slack 1.33 ns (slow corner; 6.97 ns typical), worst hold
+slack 0.10 ns (fast), no violations; max slew 45 pins, max cap 9. Next:
+the batch 1 registers (TIMER_SCALE, PIN_INV, VERSION), about 600 generic
+cells more in `make synth`, mostly the 31-bit timers.
+
 Setup slack history: 3.08 ns (4 Dec, 3d31a72), 1.13 ns with pass-through
 (0245148), where the worst path ran from the lane's CRC width through a
 shift and a variable bit select: those are now registers (856c10c), 1.59 ns,
 then 3.39 ns (25a591c, the same RTL apart from the CAN lane additions: a
-different placement). At 856c10c the worst path ran from the host port's state through rule selection to the
+different placement), 1.33 ns (07250d3; worst path not read yet, a suspect is the
+path bug 20 added from the rule's action into the lane's buffer select). At 856c10c the worst path ran from the host port's state through rule selection to the
 action register: `fire` and `fire_idx` load all 49 action bits, and the
 placement repair buffers that fanout as a chain of 13 `buf_1` (about 5 ns).
 Slack moves by 1 to 2 ns between placements of the same netlist.

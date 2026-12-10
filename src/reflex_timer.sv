@@ -69,29 +69,44 @@ assign cval16      = cval;
 assign const_rdata = const_tab[const_addr];
 
 // ------------------------------------------------------------ op decode
+// A rule acts on one timer at most, so one shifter, one '+=' adder and one
+// measure shifter serve both timers: on_b picks timer B's scale and state.
 logic        ld_a, ld_b, stop_a, stop_b, capture;
-logic [30:0] ld_val_a, ld_val_b;
-logic [15:0] meas_dbl;
+logic        on_b;                // the op names timer B
+logic [30:0] ld_val;
+logic [15:0] meas_dbl, m_src;
 
-// the constant in cycles for each timer, and the measure back in cycles
-logic [30:0] cyc_a, cyc_b, m_cyc, m_half, m_dbl;
-assign cyc_a  = {15'd0, cval} << sh_a;
-assign cyc_b  = {15'd0, cval} << sh_b;
+always_comb begin
+	case (tmr_op)
+		T_B_CONST, T_B_MEAS, T_B_MEAS_HALF, T_B_MEAS_DBL,
+		T_CAPTURE_B_CONST, T_B_ADD: on_b = 1'b1;
+		default:                    on_b = 1'b0;
+	endcase
+end
+
+// the constant in cycles for the named timer, the measure back in cycles
+logic [30:0] cyc, m_cyc;
+assign cyc      = {15'd0, cval} << (on_b ? sh_b : sh_a);
 assign meas_dbl = meas[15] ? 16'hFFFF : {meas[14:0], 1'b0};
-assign m_cyc  = {15'd0, meas} << sh_m;
-assign m_half = {16'd0, meas[15:1]} << sh_m;
-assign m_dbl  = {15'd0, meas_dbl} << sh_m;
+always_comb begin
+	case (tmr_op)
+		T_A_MEAS_HALF, T_B_MEAS_HALF: m_src = {1'b0, meas[15:1]};
+		T_A_MEAS_DBL,  T_B_MEAS_DBL:  m_src = meas_dbl;
+		default:                      m_src = meas;
+	endcase
+end
+assign m_cyc = {15'd0, m_src} << sh_m;
 
 // deadline-relative reload (timer A += N): cycles since the last expiry
-logic [7:0]  late_a, late_b;
-logic [30:0] add_a, add_b;
-logic        miss_a, miss_b;
-assign add_a  = run_a ? (t_a - 31'd1 + cyc_a) : (late_a == 8'hFF) ? cyc_a
-                      : (cyc_a - {23'd0, late_a});
-assign add_b  = run_b ? (t_b - 31'd1 + cyc_b) : (late_b == 8'hFF) ? cyc_b
-                      : (cyc_b - {23'd0, late_b});
-assign miss_a = !run_a && (late_a != 8'hFF) && (cyc_a <= {23'd0, late_a} + 31'd1);
-assign miss_b = !run_b && (late_b != 8'hFF) && (cyc_b <= {23'd0, late_b} + 31'd1);
+logic [7:0]  late_a, late_b, late;
+logic [30:0] t_sel, add;
+logic        run_sel, miss;
+assign t_sel   = on_b ? t_b : t_a;
+assign run_sel = on_b ? run_b : run_a;
+assign late    = on_b ? late_b : late_a;
+assign add  = run_sel ? (t_sel - 31'd1 + cyc) : (late == 8'hFF) ? cyc
+                      : (cyc - {23'd0, late});
+assign miss = !run_sel && (late != 8'hFF) && (cyc <= {23'd0, late} + 31'd1);
 
 // capture: cycles since the last capture, >> sh_m, saturated to 16 bits
 logic [30:0] gap, gap_sh;
@@ -105,23 +120,20 @@ always_comb begin
 	tmr_late = 1'b0;
 	stop_b   = 1'b0;
 	capture  = 1'b0;
-	ld_val_a = cyc_a;
-	ld_val_b = cyc_b;
+	ld_val   = cyc;
 	if (exec) begin
 		case (tmr_op)
 			T_A_CONST:         ld_a = 1'b1;
 			T_B_CONST:         ld_b = 1'b1;
-			T_A_MEAS:          begin ld_a = 1'b1; ld_val_a = m_cyc; end
-			T_A_MEAS_HALF:     begin ld_a = 1'b1; ld_val_a = m_half; end
-			T_A_MEAS_DBL:      begin ld_a = 1'b1; ld_val_a = m_dbl; end
-			T_B_MEAS:          begin ld_b = 1'b1; ld_val_b = m_cyc; end
-			T_B_MEAS_HALF:     begin ld_b = 1'b1; ld_val_b = m_half; end
-			T_B_MEAS_DBL:      begin ld_b = 1'b1; ld_val_b = m_dbl; end
+			T_A_MEAS, T_A_MEAS_HALF, T_A_MEAS_DBL:
+			                   begin ld_a = 1'b1; ld_val = m_cyc; end
+			T_B_MEAS, T_B_MEAS_HALF, T_B_MEAS_DBL:
+			                   begin ld_b = 1'b1; ld_val = m_cyc; end
 			T_CAPTURE:         capture = 1'b1;
 			T_CAPTURE_A_CONST: begin capture = 1'b1; ld_a = 1'b1; end
 			T_CAPTURE_B_CONST: begin capture = 1'b1; ld_b = 1'b1; end
-			T_A_ADD:           begin ld_a = 1'b1; ld_val_a = miss_a ? 31'd2 : add_a; tmr_late = miss_a; end
-			T_B_ADD:           begin ld_b = 1'b1; ld_val_b = miss_b ? 31'd2 : add_b; tmr_late = miss_b; end
+			T_A_ADD:           begin ld_a = 1'b1; ld_val = miss ? 31'd2 : add; tmr_late = miss; end
+			T_B_ADD:           begin ld_b = 1'b1; ld_val = miss ? 31'd2 : add; tmr_late = miss; end
 			T_STOP_A:          stop_a = 1'b1;
 			T_STOP_B:          stop_b = 1'b1;
 			default: ;
@@ -158,7 +170,7 @@ always_ff @(posedge clk) begin
 		end
 
 		if (ld_a) begin
-			t_a   <= ld_val_a;
+			t_a   <= ld_val;
 			run_a <= 1'b1;
 		end else if (stop_a) begin
 			run_a <= 1'b0;
@@ -168,7 +180,7 @@ always_ff @(posedge clk) begin
 		end
 
 		if (ld_b) begin
-			t_b   <= ld_val_b;
+			t_b   <= ld_val;
 			run_b <= 1'b1;
 		end else if (stop_b) begin
 			run_b <= 1'b0;
