@@ -5,7 +5,7 @@
 *
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/09/2026
 **************************************************************/
 
 `default_nettype none
@@ -24,7 +24,9 @@ module reflex_core(
     input  wire     [12:0]  pins_in,      // {in[4:0], uio[7:0]}
     output logic    [12:0]  out_val,      // {out[4:0], uio[7:0]}
     output logic    [7:0]   out_oe,
-    output logic    [7:0]   cfg_od
+    output logic    [7:0]   cfg_od,
+    output logic    [12:0]  inv_in,       // PIN_INV, applied at the pads (top level)
+    output logic    [12:0]  inv_out
 );
 
 // host <-> engine
@@ -33,6 +35,7 @@ logic [5:0]  start_state, link;
 logic [31:0] pass_cfg;
 logic [7:0]  cfg_init_oe, cfg_match, cfg_mask;
 logic [12:0] cfg_init_val, cfg_filter;
+logic [11:0] tmr_scale;    // {measure, B, A} shifts
 logic        cfg_msb_first;
 logic        h_mem_wen, h_mem_ren;
 logic [7:0]  h_mem_addr;
@@ -180,18 +183,18 @@ reflex_mem u_mem(
 `ifdef FORMAL_NO_HOST
 // Proof builds cut the host port out: every signal it drives may take any
 // value in any cycle. What is proven then holds for every possible host.
-(* anyseq *) logic [415:0] f_host;
+(* anyseq *) logic [451:0] f_host;
 assign {tdo, evt, err_any, run, init, step, go_evt, srst, cfg_od, cfg_init_oe,
 		cfg_init_val, cfg_msb_first, cfg_match, cfg_mask, h_mem_wen, h_mem_ren,
 		h_mem_addr, h_mem_din, const_we, const_addr, const_wdata, tx_push, tx_wdata,
 		rx_pop, cfg_filter, lane_cfg, lane_period, crc_poly, crc_init, crc_residue,
 		lane_sync, fb_wr_addr, fb_wr_data, fb_rd_data, fb_wr_tx, fb_wr_rx,
-		fb_wdata, start_state, pass_cfg} = f_host[412:0];
+		fb_wdata, start_state, pass_cfg, tmr_scale, inv_in, inv_out} = f_host[450:0];
 logic _unused_host;
 assign _unused_host = &{1'b0, tck, tms, tdi, halt_req, evt_set, err_rule, overrun,
 						const_rdata, rx_rdata, state, tx_full, rx_empty, rx_full, cnt,
                           sr, now, err_tx_ovf, err_tx_unf, err_rx_ovf, tmr_late, crc_value, fb_hptr, fb_hdata,
-                          fb_tx_cfg[30:23], fb_rx_cfg[30:11], fb_rx_cnt, link, f_host[415:408]};
+                          fb_tx_cfg[30:23], fb_rx_cfg[30:11], fb_rx_cnt, link, f_host[451]};
 `else
 reflex_host u_host (
 	.clk          (clk),
@@ -204,6 +207,9 @@ reflex_host u_host (
 	.init         (init),
 	.start_state  (start_state),
 	.pass_cfg     (pass_cfg),
+	.tmr_scale    (tmr_scale),
+	.inv_in       (inv_in),
+	.inv_out      (inv_out),
 	.step         (step),
 	.go_evt       (go_evt),
 	.srst         (srst),
@@ -414,6 +420,9 @@ reflex_timer u_timer (
 	.exec       (exec),
 	.tmr_op     (a_tmr_op),
 	.const_idx  (a_const_idx),
+	.sh_a       (tmr_scale[3:0]),
+	.sh_b       (tmr_scale[7:4]),
+	.sh_m       (tmr_scale[11:8]),
 	.const_we   (const_we),
 	.const_addr (const_addr),
 	.const_wdata(const_wdata),

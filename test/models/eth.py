@@ -26,16 +26,14 @@ import zlib
 from cocotb.triggers import First, Timer
 from cocotb.utils import get_sim_time
 
+from .util import lsb_bits
+
 TDP, TDN = 0, 1
 PREAMBLE = [0x55] * 7 + [0xD5]
 
 
 def fcs(frame):
     return list(zlib.crc32(bytes(frame)).to_bytes(4, "little"))
-
-
-def lsb_bits(bs):
-    return [(v >> i) & 1 for v in bs for i in range(8)]
 
 
 def to_bytes(bits):

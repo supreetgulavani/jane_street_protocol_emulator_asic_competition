@@ -13,7 +13,22 @@ from . import isa as I
 
 M16 = 0xFFFF
 M32 = 0xFFFFFFFF
+M31 = (1 << 31) - 1
 M40 = (1 << 40) - 1
+
+
+class _Next:
+    """Next-state values for one clock edge. A value not assigned yet reads
+    as the current state, so each block only names what it changes."""
+    def __init__(self, cur):
+        object.__setattr__(self, "_cur", cur)
+
+    def __getattr__(self, k):            # only called for names not yet set
+        return getattr(object.__getattribute__(self, "_cur"), k)
+
+
+class _Wires:
+    """This cycle's combinational signals, passed between the blocks."""
 
 
 class Model:
@@ -55,6 +70,9 @@ class Model:
         self.start = 0         # START: the state init starts from
         self.link = 0          # the return state of a call
         self.pass_cfg = 0      # PASS: two pin-to-pin routes
+        self.tscale = 0        # TIMER_SCALE: {measure, B, A} shifts
+        self.inv_in = 0        # PIN_INV: inputs inverted at the pads
+        self.inv_out = 0       # PIN_INV: push-pull outputs inverted at the pads
         self.err = 0
         self.evt = 0
         self.const = [0] * I.N_CONST
@@ -85,7 +103,7 @@ class Model:
         self.runA = 0
         self.runB = 0
         self.lateA = self.lateB = 255
-        self.now = 0
+        self.now = 0           # 31-bit cycle counter (TIMESTAMP shows [15:0])
         self.stamp = 0
         self.meas = 0
         # data
@@ -106,8 +124,9 @@ class Model:
     def uo_out(self):
         tdo = ((len(self.tx) == I.FIFO_DEPTH) if (self.st_tx and not self.st_rx)
                else (self.tdo_sr >> 31) & 1)
+        val = self._pads()[0] ^ self.inv_out
         return int(tdo) | (self.evt << 1) | (
-            (1 if self.err else 0) << 2) | (((self._pads()[0] >> 8) & 0x1F) << 3)
+            (1 if self.err else 0) << 2) | (((val >> 8) & 0x1F) << 3)
 
     def _pads(self):
         # pass-through routes (synchronized pin XOR the channel's output flop),
@@ -130,17 +149,11 @@ class Model:
 
     @property
     def uio_out(self):
-        return self._pads()[0] & 0xFF & ~self.od
+        return (self._pads()[0] ^ self.inv_out) & 0xFF & ~self.od
 
     @property
     def uio_oe(self):
         return self._pads()[1]
-
-    # backdoor
-    def load_rules(self, words, base=0):
-        """Test backdoor: write rule words straight into the rule memory."""
-        for i, w in enumerate(words):
-            self.mem[base + i] = w
 
     # CSRs
     def _status(self):
@@ -171,7 +184,7 @@ class Model:
             e = self.rx[0]
             return (e & 0xFF) | I.RX_VALID | (I.RX_LAST if e & 0x100 else 0)
         if addr == I.CSR_TIMESTAMP:
-            return (self.now << 16) | self.meas
+            return ((self.now & M16) << 16) | self.meas
         if addr == I.CSR_ERROR:
             return self.err | (self.evt << 8)
         if addr == I.CSR_CHAN_CFG:
@@ -184,6 +197,12 @@ class Model:
             return self.start | (self.link << 8)
         if addr == I.CSR_PASS:
             return self.pass_cfg
+        if addr == I.CSR_VERSION:
+            return I.VERSION_VALUE
+        if addr == I.CSR_TIMER_SCALE:
+            return self.tscale
+        if addr == I.CSR_PIN_INV:
+            return self.inv_in | (self.inv_out << 16)
         regs = {I.CSR_LANE_CFG: self.lane_cfg, I.CSR_LANE_BIT: self.lane_period,
                 I.CSR_CRC_POLY: self.crc_poly, I.CSR_CRC_INIT: self.crc_init,
                 I.CSR_CRC_RESIDUE: self.crc_residue, I.CSR_LANE_SYNC: self.lane_sync,
@@ -196,126 +215,139 @@ class Model:
             return I.ID_VALUE
         return 0
 
-    # step
+    # step: one clock edge. Each block below mirrors one RTL module and runs
+    # in the order the original single function did. Reads of `n` (next
+    # values) fall back to the current state until a block assigns them;
+    # `x` holds this cycle's combinational signals.
     def step(self, ui_in, uio_in):
-        s = self
-        pins_in = (uio_in & 0xFF) | (((ui_in >> 3) & 0x1F) << 8)
-        host_in = ui_in & 7
+        n, x = _Next(self), _Wires()
+        x.pins_in = ((uio_in & 0xFF) | (((ui_in >> 3) & 0x1F) << 8)) ^ self.inv_in
+        x.host_in = ui_in & 7
+        self._host(n, x)
+        self._rule_port(n, x)
+        self._engine(n, x)
+        self._sequencer(n, x)
+        self._latches(n, x)
+        self._timers(n, x)
+        self._fifos(n, x)
+        self._frame_buffer(n, x)
+        self._csr_write(n, x)
+        self._commit(n, x)
 
-        # host loader from current registers 
+    # host link (src/reflex_host.sv), from the current registers
+    def _host(self, n, x):
+        s = self
         tck = s.h_s2 & 1
         sel = ((s.h_s2 >> 1) & 1) == 0
         tdi = (s.h_s2 >> 2) & 1
+        x.tck = tck
         tck_rise = tck and not s.tck_p
         tck_fall = (not tck) and s.tck_p
         cmd_b = bool(s.sh_q and s.bitcnt == 8)
         cmd = s.shin & 0xFF
         streaming = bool(s.st_tx or s.st_rx)
         slot_end = bool(s.sh_q and streaming and s.st_n == 9)
-        st_push = bool(slot_end and s.st_tx and (s.shin >> 9) & 1)
-        st_pop = bool(slot_end and s.st_rx and s.pres_v)
-        csr_re = cmd_b and ((s.shin >> 7) & 1) == 0
-        csr_we = (s.sh_q and s.bitcnt == 40 and ((s.shin >> 39) & 1) == 1
-                  and not streaming)
-        if self.rx:
-            e = self.rx[0]
-            rx_word = 0x200 | (e & 0x1FF)              # {valid, last, byte}
-        else:
-            rx_word = 0
-        n_st_tx, n_st_rx, n_st_n = s.st_tx, s.st_rx, s.st_n
+        x.st_push = bool(slot_end and s.st_tx and (s.shin >> 9) & 1)
+        x.st_pop = bool(slot_end and s.st_rx and s.pres_v)
+        x.csr_re = cmd_b and ((s.shin >> 7) & 1) == 0
+        x.csr_we = (s.sh_q and s.bitcnt == 40 and ((s.shin >> 39) & 1) == 1
+                    and not streaming)
+        rx_word = (0x200 | (s.rx[0] & 0x1FF)) if s.rx else 0   # {valid, last, byte}
         if not sel:
-            n_st_tx = n_st_rx = n_st_n = 0
+            n.st_tx = n.st_rx = n.st_n = 0
         elif cmd_b:
-            n_st_tx = 1 if cmd in (I.STREAM_TX, I.STREAM_DX) else 0
-            n_st_rx = 1 if cmd in (I.STREAM_RX, I.STREAM_DX) else 0
-            n_st_n = 0
+            n.st_tx = 1 if cmd in (I.STREAM_TX, I.STREAM_DX) else 0
+            n.st_rx = 1 if cmd in (I.STREAM_RX, I.STREAM_DX) else 0
+            n.st_n = 0
         elif s.sh_q and streaming:
-            n_st_n = 0 if s.st_n == 9 else s.st_n + 1
-        n_ld_next = 1 if (slot_end and s.st_rx) else 0
-        n_skip, n_pres_v = s.skip, s.pres_v
-        raddr = s.shin & 0x7F
-        waddr = (s.shin >> 32) & 0x7F
-        wdata = s.shin & M32
+            n.st_n = 0 if s.st_n == 9 else s.st_n + 1
+        n.ld_next = 1 if (slot_end and s.st_rx) else 0
+        x.raddr = s.shin & 0x7F
+        x.waddr = (s.shin >> 32) & 0x7F
+        x.wdata = s.shin & M32
 
-        n_bitcnt, n_shin, n_tdo = s.bitcnt, s.shin, s.tdo_sr
         if not sel:
-            n_bitcnt = 0
+            n.bitcnt = 0
         elif tck_rise:
-            n_shin = ((s.shin << 1) | tdi) & M40
-            n_bitcnt = min(s.bitcnt + 1, 63)
-        n_sh_q = 1 if (sel and tck_rise) else 0
+            n.shin = ((s.shin << 1) | tdi) & M40
+            n.bitcnt = min(s.bitcnt + 1, 63)
+        n.sh_q = 1 if (sel and tck_rise) else 0
         if cmd_b and cmd in (I.STREAM_RX, I.STREAM_DX):
-            n_tdo = rx_word << 22
-            n_pres_v = rx_word >> 9
+            n.tdo_sr = rx_word << 22
+            n.pres_v = rx_word >> 9
         elif s.ld_next:
-            n_tdo = rx_word << 22
-            n_pres_v = rx_word >> 9
-            n_skip = 1
-        elif csr_re:
-            n_tdo = s._csr_read(raddr)
+            n.tdo_sr = rx_word << 22
+            n.pres_v = rx_word >> 9
+            n.skip = 1
+        elif x.csr_re:
+            n.tdo_sr = s._csr_read(x.raddr)
         elif sel and tck_fall and s.bitcnt >= 9:
             if s.skip:
-                n_skip = 0
+                n.skip = 0
             else:
-                n_tdo = (s.tdo_sr << 1) & M32
+                n.tdo_sr = (s.tdo_sr << 1) & M32
 
-        w = (lambda a: csr_we and waddr == a)
-        init = bool(w(I.CSR_CTRL) and (wdata & I.CTRL_INIT))
-        step_p = bool(w(I.CSR_CTRL) and (wdata & I.CTRL_STEP))
-        srst = bool(w(I.CSR_CTRL) and (wdata & I.CTRL_SRST))
-        n_go_q = 1 if (w(I.CSR_CTRL) and (wdata & I.CTRL_GO)) else 0
+        x.w = w = (lambda a: x.csr_we and x.waddr == a)
+        wdata = x.wdata
+        x.init = bool(w(I.CSR_CTRL) and (wdata & I.CTRL_INIT))
+        x.step_p = bool(w(I.CSR_CTRL) and (wdata & I.CTRL_STEP))
+        x.srst = bool(w(I.CSR_CTRL) and (wdata & I.CTRL_SRST))
+        n.go_q = 1 if (w(I.CSR_CTRL) and (wdata & I.CTRL_GO)) else 0
 
-        # rule memory port
-        n_mem_dout = s.mem_dout
-        n_rb_q = 0
-        mem_write = None
+    # rule memory port (src/reflex_mem.sv): the fetch first, then the host
+    def _rule_port(self, n, x):
+        s, w, wdata = self, x.w, x.wdata
+        n.rb_q = 0
+        x.mem_write = None
         want_w = bool(w(I.CSR_RULE_HI))
         want_r = bool(w(I.CSR_RULE_ADDR) and (wdata >> 31) & 1)
         busy = s.phase == I.PH_FETCH and s.fcnt <= 3
         haddr = s.paddr if (s.wpend or s.rpend) else (s.rule_addr if want_w else wdata & 0xFF)
-        n_wpend = 1 if (want_w or s.wpend) and busy else 0
-        n_rpend = 1 if (want_r or s.rpend) and busy else 0
-        n_paddr = s.rule_addr if want_w else (wdata & 0xFF if want_r else s.paddr)
+        n.wpend = 1 if (want_w or s.wpend) and busy else 0
+        n.rpend = 1 if (want_r or s.rpend) and busy else 0
+        n.paddr = s.rule_addr if want_w else (wdata & 0xFF if want_r else s.paddr)
         if busy:
-            n_mem_dout = s.mem[(s.state << 2) | (s.fcnt & 3)]
+            n.mem_dout = s.mem[(s.state << 2) | (s.fcnt & 3)]
         elif want_w or s.wpend:
-            mem_write = (haddr, (wdata << 32) | s.rule_lo)
+            x.mem_write = (haddr, (wdata << 32) | s.rule_lo)
         elif want_r or s.rpend:
-            n_mem_dout = s.mem[haddr]
-            n_rb_q = 1
+            n.mem_dout = s.mem[haddr]
+            n.rb_q = 1
 
-        # engine: events and match
+    # engine: input levels and edges, the lane, events and the rule match
+    def _engine(self, n, x):
+        s = self
         fe = s.filt_en
         lvl = ((s.s2 & ~fe) | (s.fv & fe)) & 0x1FFF
         lvl_prev = ((s.prev & ~fe) | (s.fq & fe)) & 0x1FFF
-        s.lvl = lvl
+        s.lvl = x.lvl = lvl
         rise = lvl & ~lvl_prev & 0x1FFF
         fall = ~lvl & lvl_prev & 0x1FFF
-        active = bool((s.run or s.stepping) and s.phase != I.PH_IDLE)
+        x.active = active = bool((s.run or s.stepping) and s.phase != I.PH_IDLE)
         evA = 1 if (active and s.runA and s.tA <= 2) else 0
         evB = 1 if (active and s.runB and s.tB <= 2) else 0
+
+        # serial lane, fed from the TX FIFO or the frame buffer
         a_exec, a_lane, a_mem = s.phase == I.PH_EXEC, (s.act >> 52) & 7, (s.act >> 55) & 3
         f_go = s.frame.go(a_exec, a_lane)
         f_slot_tx = a_exec and a_mem == I.M_PTR and a_lane in (I.L_TX, I.L_TX_CRC)
         ln_exec = (a_exec and not f_slot_tx) or f_go
         ln_op = (I.L_TX_CRC if s.frame.go_crc else I.L_TX) if f_go else a_lane
         fb_tx, fb_rx = s.frame.tx_buf(a_exec, a_mem, a_lane), s.frame.rx_buf()
-        ln_pop, ln_push, ln_byte, ln_ev = s.lane.step(
+        ln_pop, ln_push, x.ln_byte, ln_ev = s.lane.step(
             s.lane_cfg, s.lane_period, s.crc_poly, s.crc_init, s.crc_residue, s.lane_sync,
-            ln_exec, ln_op, init,
+            ln_exec, ln_op, x.init,
             *((s.frame.b_empty(), s.frame.b_head()) if fb_tx
               else (len(s.tx) == 0, s.tx[0] if s.tx else 0)), lvl)
-        b_pop, b_push = (ln_pop if fb_tx else 0), (ln_push if fb_rx else 0)
-        if fb_tx:
-            ln_pop = 0
-        if fb_rx:
-            ln_push = 0
+        x.b_pop, x.b_push = (ln_pop if fb_tx else 0), (ln_push if fb_rx else 0)
+        x.ln_pop = 0 if fb_tx else ln_pop
+        x.ln_push = 0 if fb_rx else ln_push
+
         lane_live = ln_ev[0] | (ln_ev[1] << 1) | (ln_ev[2] << 2) | (ln_ev[3] << 3)
-        live = (rise | (fall << 13) | (evA << 26) | (evB << 27) | (s.go_q << 28)
-                | (lane_live << 29))
+        x.live = live = (rise | (fall << 13) | (evA << 26) | (evB << 27) | (s.go_q << 28)
+                         | (lane_live << 29))
         seen = live | s.pend
-        active = bool((s.run or s.stepping) and s.phase != I.PH_IDLE)
-        armed = active and s.phase == I.PH_READY
+        x.armed = armed = active and s.phase == I.PH_READY
 
         cntz = 1 if s.cnt == 0 else 0
         mtch = 1 if ((s.sr ^ s.match) & s.mask) == 0 else 0
@@ -324,379 +356,385 @@ class Model:
 
         hits = [i for i in range(4)
                 if armed and s._match(s.cache[i], seen, qv, cntz, mtch, txne)]
-        fire = bool(hits)
-        sel_rule = hits[0] if hits else 0
+        x.fire = bool(hits)
+        x.sel_rule = hits[0] if hits else 0
         keep = 0
         for i in hits[1:]:
             keep |= s._event(s.cache[i])
         if hits:
-            keep &= ~s._event(s.cache[sel_rule])
-        s.fired = (s.state, sel_rule) if fire else None
+            keep &= ~s._event(s.cache[x.sel_rule])
+        x.keep = keep
+        s.fired = (s.state, x.sel_rule) if x.fire else None
 
-        # defaults for next values
-        n_state, n_phase, n_fcnt = s.state, s.phase, s.fcnt
-        n_link = s.link
-        n_cache = s.cache
-        n_act, n_snap = s.act, s.snap
-        n_stepping = 1 if step_p else s.stepping
-        n_run = s.run
-        n_val, n_oe = s.out_val, s.out_oe
-        n_sr, n_cnt = s.sr, s.cnt
-        n_last = s.last_q
-        n_err, n_evt = s.err, s.evt
-        n_stamp, n_meas = s.stamp, s.meas
-        loadA = loadB = None
-        stopA = stopB = False
-        tx_pop = False
-        rx_push = None
-
-        # sequencer
+    # sequencer (src/reflex_seq.sv): FETCH 4 words, READY, EXEC
+    def _sequencer(self, n, x):
+        s = self
+        n.stepping = 1 if x.step_p else s.stepping
+        x.loadA = x.loadB = None
+        x.stopA = x.stopB = False
+        x.tx_pop = False
+        x.rx_push = None
         if s.phase == I.PH_FETCH:
             if s.fcnt >= 1:
-                n_cache = list(s.cache)
-                n_cache[s.fcnt - 1] = s.mem_dout
+                n.cache = list(s.cache)
+                n.cache[s.fcnt - 1] = s.mem_dout
             if s.fcnt == 4:
-                n_phase = I.PH_READY
-            n_fcnt = s.fcnt + 1
+                n.phase = I.PH_READY
+            n.fcnt = s.fcnt + 1
         elif s.phase == I.PH_READY:
-            if fire:
-                n_act = s.cache[sel_rule]
-                n_snap = lvl
-                n_phase = I.PH_EXEC
+            if x.fire:
+                n.act = s.cache[x.sel_rule]
+                n.snap = x.lvl
+                n.phase = I.PH_EXEC
         elif s.phase == I.PH_EXEC:
             f = I.unpack(s.act)
-            outbit_pre = (s.sr >> 7) & 1 if s.msb_first else s.sr & 1
-            ss = f["smp_src"]
-            if ss < I.N_PINS:
-                smp = (s.snap >> ss) & 1
-            elif ss == I.SMP_ONE:
-                smp = 1
-            elif ss == I.SMP_DATA:
-                smp = outbit_pre
-            else:
-                smp = 0
-            cval = s.const[f["const_idx"]]
-
-            d = f["data_op"]
-            if d == I.D_SHIFT:
-                if s.msb_first:
-                    n_sr = ((s.sr << 1) | smp) & 0xFF
-                else:
-                    n_sr = (s.sr >> 1) | (smp << 7)
-            elif d == I.D_LOAD_TX:
-                if s.tx:
-                    n_sr = s.tx[0] & 0xFF
-                    n_last = (s.tx[0] >> 8) & 1
-                    tx_pop = True
-                else:
-                    n_sr = 0xFF
-                    n_last = 0
-                    n_err |= I.ERR_TX_UNF
-            elif d == I.D_STORE_RX:
-                rx_push = s.sr
-            elif d == I.D_STORE_RX_LAST:
-                rx_push = s.sr | 0x100
-            elif d == I.D_XCHG:
-                rx_push = s.sr
-                if s.tx:
-                    n_sr = s.tx[0] & 0xFF
-                    n_last = (s.tx[0] >> 8) & 1
-                    tx_pop = True
-                else:
-                    n_sr = 0xFF
-                    n_last = 0
-            elif d == I.D_LOAD_CONST:
-                n_sr = cval & 0xFF
-            elif d == I.D_LOAD_MEAS:
-                n_sr = s.meas & 0xFF
-            outbit_post = (n_sr >> 7) & 1 if s.msb_first else n_sr & 1
-
-            c = f["cnt_op"]
-            if c == I.C_DEC:
-                n_cnt = s.cnt - 1 if s.cnt else 0
-            elif c == I.C_LOAD8:
-                n_cnt = 8
-            elif c == I.C_LOAD_CONST:
-                n_cnt = cval & 0xFF
-
-            ac = f["alt_cond"]
-            if ac == I.A_CNTZ:
-                alt = n_cnt == 0
-            elif ac == I.A_SAMPLE:
-                alt = smp == 1
-            elif ac == I.A_MATCH:
-                alt = ((n_sr ^ s.match) & s.mask) == 0
-            else:
-                alt = False
-            # call: link <- state + 1, go to next; return (next = 63): go to the link
-            base = s.link if (f["link"] and f["next"] == I.RET_STATE) else f["next"]
-            if f["link"] and f["next"] != I.RET_STATE:
-                n_link = (s.state + 1) & 63
-            nxt = (base | 1) if alt else base
-
-            if alt or not f["f_alt_only"]:
-                if f["f_event"]:
-                    n_evt = 1
-                if f["f_error"]:
-                    n_err |= I.ERR_RULE
-                if f["f_halt"]:
-                    n_run = 0
-            n_stepping = 1 if step_p else 0
-
-            bits = {I.P_LOW: 0, I.P_HIGH: 1, I.P_DATA: outbit_pre,
-                    I.P_NEXT: outbit_post, I.P_SAMPLE: smp}
-            p2_valid = f["p2_op"] != I.P_NONE
-            for k, (ch, op) in enumerate(((f["p1_ch"], f["p1_op"]),
-                                          (f["p2_ch"], f["p2_op"]))):
-                if op == I.P_NONE or ch >= I.N_PINS:
-                    continue
-                if k == 0 and p2_valid and ch == f["p2_ch"]:
-                    continue   # same channel named twice: action 2 wins
-                m = 1 << ch
-                if ch < 8 and (s.od & m):
-                    if op == I.P_RELEASE:
-                        n_oe &= ~m
-                    elif op == I.P_TOGGLE:
-                        n_oe ^= m
-                    else:
-                        n_oe = (n_oe & ~m) | ((bits[op] ^ 1) << ch)
-                else:
-                    if op == I.P_RELEASE:
-                        if ch < 8:
-                            n_oe &= ~m
-                    elif op == I.P_TOGGLE:
-                        n_val ^= m
-                        if ch < 8:
-                            n_oe |= m
-                    else:
-                        n_val = (n_val & ~m) | (bits[op] << ch)
-                        if ch < 8:
-                            n_oe |= m
-
-            t = f["tmr_op"]
-            dbl = min(s.meas << 1, M16)
-            if t in (I.T_A_CONST, I.T_CAPTURE_A_CONST):
-                loadA = cval
-            elif t == I.T_A_MEAS:
-                loadA = s.meas
-            elif t == I.T_A_MEAS_HALF:
-                loadA = s.meas >> 1
-            elif t == I.T_A_MEAS_DBL:
-                loadA = dbl
-            elif t in (I.T_B_CONST, I.T_CAPTURE_B_CONST):
-                loadB = cval
-            elif t == I.T_B_MEAS:
-                loadB = s.meas
-            elif t == I.T_B_MEAS_HALF:
-                loadB = s.meas >> 1
-            elif t == I.T_B_MEAS_DBL:
-                loadB = dbl
-            elif t in (I.T_A_ADD, I.T_B_ADD):
-                isA = t == I.T_A_ADD
-                run, cnt, late = ((s.runA, s.tA, s.lateA) if isA else (s.runB, s.tB, s.lateB))
-                if run:
-                    v = (cnt - 1 + cval) & M16
-                elif late == 255:
-                    v = cval
-                elif cval <= late + 1:
-                    v = 2
-                    n_err |= I.ERR_OVERRUN
-                else:
-                    v = (cval - late) & M16
-                if isA:
-                    loadA = v
-                else:
-                    loadB = v
-            elif t == I.T_STOP_A:
-                stopA = True
-            elif t == I.T_STOP_B:
-                stopB = True
-            if t in (I.T_CAPTURE, I.T_CAPTURE_A_CONST, I.T_CAPTURE_B_CONST):
-                n_meas = (s.now - s.stamp) & M16
-                n_stamp = s.now
-
-            n_state = nxt
+            nxt = s._exec_data(n, x, f)
+            s._exec_pins(n, x, f)
+            s._exec_timer(n, x, f)
+            n.state = nxt
             if nxt != s.state:
-                n_phase = I.PH_FETCH
-                n_fcnt = 0
+                n.phase = I.PH_FETCH
+                n.fcnt = 0
             else:
-                n_phase = I.PH_READY
+                n.phase = I.PH_READY
 
-        # sticky event latches
-        if active and (s.pend & live):
-            n_err |= I.ERR_OVERRUN
-        if not active:
-            n_pend = s.pend
-        elif armed:
-            n_pend = keep
+    # EXEC: sample, data op, counter, alternate next state, flags
+    def _exec_data(self, n, x, f):
+        s = self
+        x.outbit_pre = (s.sr >> 7) & 1 if s.msb_first else s.sr & 1
+        ss = f["smp_src"]
+        if ss < I.N_PINS:
+            smp = (s.snap >> ss) & 1
+        elif ss == I.SMP_ONE:
+            smp = 1
+        elif ss == I.SMP_DATA:
+            smp = x.outbit_pre
         else:
-            n_pend = s.pend | live
-        if loadA is not None or stopA:
-            n_pend &= ~(1 << 26)
-        if loadB is not None or stopB:
-            n_pend &= ~(1 << 27)
+            smp = 0
+        x.smp = smp
+        x.cval = cval = s.const[f["const_idx"]]
 
-        # timers
-        n_tA, n_runA, n_tB, n_runB = s.tA, s.runA, s.tB, s.runB
-        n_lateA, n_lateB = s.lateA, s.lateB
-        if active:
-            n_lateA = 0 if (s.runA and s.tA <= 2) else min(255, s.lateA + 1)
-            n_lateB = 0 if (s.runB and s.tB <= 2) else min(255, s.lateB + 1)
-        if loadA is not None:
-            n_tA, n_runA = loadA, 1
-        elif stopA:
-            n_runA = 0
-        elif s.runA and active:
+        d = f["data_op"]
+        if d == I.D_SHIFT:
+            if s.msb_first:
+                n.sr = ((s.sr << 1) | smp) & 0xFF
+            else:
+                n.sr = (s.sr >> 1) | (smp << 7)
+        elif d == I.D_LOAD_TX:
+            if s.tx:
+                n.sr = s.tx[0] & 0xFF
+                n.last_q = (s.tx[0] >> 8) & 1
+                x.tx_pop = True
+            else:
+                n.sr = 0xFF
+                n.last_q = 0
+                n.err |= I.ERR_TX_UNF
+        elif d == I.D_STORE_RX:
+            x.rx_push = s.sr
+        elif d == I.D_STORE_RX_LAST:
+            x.rx_push = s.sr | 0x100
+        elif d == I.D_XCHG:
+            x.rx_push = s.sr
+            if s.tx:
+                n.sr = s.tx[0] & 0xFF
+                n.last_q = (s.tx[0] >> 8) & 1
+                x.tx_pop = True
+            else:
+                n.sr = 0xFF
+                n.last_q = 0
+        elif d == I.D_LOAD_CONST:
+            n.sr = cval & 0xFF
+        elif d == I.D_LOAD_MEAS:
+            n.sr = s.meas & 0xFF
+        x.outbit_post = (n.sr >> 7) & 1 if s.msb_first else n.sr & 1
+
+        c = f["cnt_op"]
+        if c == I.C_DEC:
+            n.cnt = s.cnt - 1 if s.cnt else 0
+        elif c == I.C_LOAD8:
+            n.cnt = 8
+        elif c == I.C_LOAD_CONST:
+            n.cnt = cval & 0xFF
+
+        ac = f["alt_cond"]
+        if ac == I.A_CNTZ:
+            alt = n.cnt == 0
+        elif ac == I.A_SAMPLE:
+            alt = smp == 1
+        elif ac == I.A_MATCH:
+            alt = ((n.sr ^ s.match) & s.mask) == 0
+        else:
+            alt = False
+        # call: link <- state + 1, go to next; return (next = 63): go to the link
+        base = s.link if (f["link"] and f["next"] == I.RET_STATE) else f["next"]
+        if f["link"] and f["next"] != I.RET_STATE:
+            n.link = (s.state + 1) & 63
+
+        if alt or not f["f_alt_only"]:
+            if f["f_event"]:
+                n.evt = 1
+            if f["f_error"]:
+                n.err |= I.ERR_RULE
+            if f["f_halt"]:
+                n.run = 0
+        n.stepping = 1 if x.step_p else 0
+        return (base | 1) if alt else base
+
+    # EXEC: the two pin actions (src/reflex_io.sv)
+    def _exec_pins(self, n, x, f):
+        s = self
+        bits = {I.P_LOW: 0, I.P_HIGH: 1, I.P_DATA: x.outbit_pre,
+                I.P_NEXT: x.outbit_post, I.P_SAMPLE: x.smp}
+        p2_valid = f["p2_op"] != I.P_NONE
+        for k, (ch, op) in enumerate(((f["p1_ch"], f["p1_op"]),
+                                      (f["p2_ch"], f["p2_op"]))):
+            if op == I.P_NONE or ch >= I.N_PINS:
+                continue
+            if k == 0 and p2_valid and ch == f["p2_ch"]:
+                continue   # same channel named twice: action 2 wins
+            m = 1 << ch
+            if ch < 8 and (s.od & m):
+                if op == I.P_RELEASE:
+                    n.out_oe &= ~m
+                elif op == I.P_TOGGLE:
+                    n.out_oe ^= m
+                else:
+                    n.out_oe = (n.out_oe & ~m) | ((bits[op] ^ 1) << ch)
+            else:
+                if op == I.P_RELEASE:
+                    if ch < 8:
+                        n.out_oe &= ~m
+                elif op == I.P_TOGGLE:
+                    n.out_val ^= m
+                    if ch < 8:
+                        n.out_oe |= m
+                else:
+                    n.out_val = (n.out_val & ~m) | (bits[op] << ch)
+                    if ch < 8:
+                        n.out_oe |= m
+
+    # EXEC: the timer op and capture (src/reflex_timer.sv). Timers count
+    # cycles: a constant is shifted by its timer's scale, a measure by the
+    # measure scale.
+    def _exec_timer(self, n, x, f):
+        s = self
+        sh_a, sh_b, sh_m = s.tscale & 15, (s.tscale >> 4) & 15, (s.tscale >> 8) & 15
+        cyc_a, cyc_b = x.cval << sh_a, x.cval << sh_b
+        m_cyc, m_half, m_dbl = s.meas << sh_m, (s.meas >> 1) << sh_m, min(s.meas << 1, M16) << sh_m
+        t = f["tmr_op"]
+        if t in (I.T_A_CONST, I.T_CAPTURE_A_CONST):
+            x.loadA = cyc_a
+        elif t == I.T_A_MEAS:
+            x.loadA = m_cyc
+        elif t == I.T_A_MEAS_HALF:
+            x.loadA = m_half
+        elif t == I.T_A_MEAS_DBL:
+            x.loadA = m_dbl
+        elif t in (I.T_B_CONST, I.T_CAPTURE_B_CONST):
+            x.loadB = cyc_b
+        elif t == I.T_B_MEAS:
+            x.loadB = m_cyc
+        elif t == I.T_B_MEAS_HALF:
+            x.loadB = m_half
+        elif t == I.T_B_MEAS_DBL:
+            x.loadB = m_dbl
+        elif t in (I.T_A_ADD, I.T_B_ADD):
+            isA = t == I.T_A_ADD
+            run, cnt, late, cyc = ((s.runA, s.tA, s.lateA, cyc_a) if isA
+                                   else (s.runB, s.tB, s.lateB, cyc_b))
+            if run:
+                v = (cnt - 1 + cyc) & M31
+            elif late == 255:
+                v = cyc
+            elif cyc <= late + 1:
+                v = 2
+                n.err |= I.ERR_OVERRUN
+            else:
+                v = (cyc - late) & M31
+            if isA:
+                x.loadA = v
+            else:
+                x.loadB = v
+        elif t == I.T_STOP_A:
+            x.stopA = True
+        elif t == I.T_STOP_B:
+            x.stopB = True
+        if t in (I.T_CAPTURE, I.T_CAPTURE_A_CONST, I.T_CAPTURE_B_CONST):
+            n.meas = min(((s.now - s.stamp) & M31) >> sh_m, M16)
+            n.stamp = s.now
+
+    # sticky event latches: an event waits until a rule can see it
+    def _latches(self, n, x):
+        s = self
+        if x.active and (s.pend & x.live):
+            n.err |= I.ERR_OVERRUN
+        if not x.active:
+            n.pend = s.pend
+        elif x.armed:
+            n.pend = x.keep
+        else:
+            n.pend = s.pend | x.live
+        if x.loadA is not None or x.stopA:
+            n.pend &= ~(1 << 26)
+        if x.loadB is not None or x.stopB:
+            n.pend &= ~(1 << 27)
+
+    # timers A and B (src/reflex_timer.sv)
+    def _timers(self, n, x):
+        s = self
+        if x.active:
+            n.lateA = 0 if (s.runA and s.tA <= 2) else min(255, s.lateA + 1)
+            n.lateB = 0 if (s.runB and s.tB <= 2) else min(255, s.lateB + 1)
+        if x.loadA is not None:
+            n.tA, n.runA = x.loadA, 1
+        elif x.stopA:
+            n.runA = 0
+        elif s.runA and x.active:
             if s.tA <= 2:
-                n_runA = 0
+                n.runA = 0
             else:
-                n_tA = s.tA - 1
-        if loadB is not None:
-            n_tB, n_runB = loadB, 1
-        elif stopB:
-            n_runB = 0
-        elif s.runB and active:
+                n.tA = s.tA - 1
+        if x.loadB is not None:
+            n.tB, n.runB = x.loadB, 1
+        elif x.stopB:
+            n.runB = 0
+        elif s.runB and x.active:
             if s.tB <= 2:
-                n_runB = 0
+                n.runB = 0
             else:
-                n_tB = s.tB - 1
+                n.tB = s.tB - 1
 
-        # FIFOs
-        n_tx, n_rx = s.tx, s.rx
-        tx_push = w(I.CSR_TX_FIFO) or st_push
-        tx_data = (s.shin & 0x1FF) if st_push else (wdata & 0x1FF)
-        rx_pop = (csr_re and raddr == I.CSR_RX_FIFO) or st_pop
-        tx_pop = tx_pop or ln_pop          # the lane and a rule never pop twice
-        if ln_push:
-            rx_push = ln_byte                # the lane has priority on the RX FIFO
+    # TX and RX FIFOs (src/reflex_data.sv)
+    def _fifos(self, n, x):
+        s = self
+        tx_push = x.w(I.CSR_TX_FIFO) or x.st_push
+        tx_data = (s.shin & 0x1FF) if x.st_push else (x.wdata & 0x1FF)
+        rx_pop = (x.csr_re and x.raddr == I.CSR_RX_FIFO) or x.st_pop
+        tx_pop = x.tx_pop or x.ln_pop        # the lane and a rule never pop twice
+        rx_push = x.ln_byte if x.ln_push else x.rx_push   # the lane has priority
         if tx_push or tx_pop:
-            n_tx = list(s.tx)
+            n.tx = list(s.tx)
             if tx_pop:
-                n_tx.pop(0)
+                n.tx.pop(0)
             if tx_push:
                 if len(s.tx) < I.FIFO_DEPTH:
-                    n_tx.append(tx_data)
+                    n.tx.append(tx_data)
                 else:
-                    n_err |= I.ERR_TX_OVF
+                    n.err |= I.ERR_TX_OVF
         if rx_push is not None or rx_pop:
-            n_rx = list(s.rx)
+            n.rx = list(s.rx)
             if rx_pop and s.rx:
-                n_rx.pop(0)
+                n.rx.pop(0)
             if rx_push is not None:
                 if len(s.rx) < I.FIFO_DEPTH:
-                    n_rx.append(rx_push)
+                    n.rx.append(rx_push)
                 else:
-                    n_err |= I.ERR_RX_OVF
+                    n.err |= I.ERR_RX_OVF
 
-        # frame buffer: rule ops, lane, host
+    # frame buffer (src/reflex_frame.sv): rule ops, lane, host
+    def _frame_buffer(self, n, x):
+        s, w = self, x.w
         fa = I.unpack(s.act)
         s.frame.step(w(I.CSR_FBUF_ADDR), w(I.CSR_FBUF_DATA),
-                     csr_re and raddr == I.CSR_FBUF_DATA, w(I.CSR_FBUF_TX), w(I.CSR_FBUF_RX),
-                     wdata, s.phase == I.PH_EXEC, fa["mem_op"], fa["lane_op"],
-                     s.const[fa["const_idx"]], n_sr, b_pop, b_push, ln_byte, init)
+                     x.csr_re and x.raddr == I.CSR_FBUF_DATA, w(I.CSR_FBUF_TX),
+                     w(I.CSR_FBUF_RX), x.wdata, s.phase == I.PH_EXEC, fa["mem_op"],
+                     fa["lane_op"], s.const[fa["const_idx"]], n.sr, x.b_pop, x.b_push,
+                     x.ln_byte, x.init)
         if s.frame.sr_load():
-            n_sr = s.frame.m_dout            # the byte a load_mem read last cycle
+            n.sr = s.frame.m_dout            # the byte a load_mem read last cycle
 
-        # CSR writes (override engine)
-        n_rule_addr, n_rule_lo, n_rule_hi = s.rule_addr, s.rule_lo, s.rule_hi
-        n_const_addr = s.const_addr
+    # CSR writes, which override the engine; then soft reset and init
+    def _csr_write(self, n, x):
+        s, wdata = self, x.wdata
         if s.rb_q:
-            n_rule_lo = s.mem_dout & M32
-            n_rule_hi = (s.mem_dout >> 32) & M32
-        if csr_we:
-            if waddr == I.CSR_CTRL:
-                n_run = wdata & 1
-            elif waddr == I.CSR_RULE_ADDR:
-                n_rule_addr = wdata & 0xFF
-            elif waddr == I.CSR_RULE_LO:
-                n_rule_lo = wdata
-            elif waddr == I.CSR_RULE_HI:
-                n_rule_hi = wdata
-                n_rule_addr = (s.rule_addr + 1) & 0xFF
-            elif waddr == I.CSR_CONST_ADDR:
-                n_const_addr = wdata & 0xF
-            elif waddr == I.CSR_CONST_DATA:
+            n.rule_lo = s.mem_dout & M32
+            n.rule_hi = (s.mem_dout >> 32) & M32
+        if x.csr_we:
+            a = x.waddr
+            if a == I.CSR_CTRL:
+                n.run = wdata & 1
+            elif a == I.CSR_RULE_ADDR:
+                n.rule_addr = wdata & 0xFF
+            elif a == I.CSR_RULE_LO:
+                n.rule_lo = wdata
+            elif a == I.CSR_RULE_HI:
+                n.rule_hi = wdata
+                n.rule_addr = (s.rule_addr + 1) & 0xFF
+            elif a == I.CSR_CONST_ADDR:
+                n.const_addr = wdata & 0xF
+            elif a == I.CSR_CONST_DATA:
                 s.const = list(s.const)
                 s.const[s.const_addr] = wdata & M16
-                n_const_addr = (s.const_addr + 1) & 0xF
-            elif waddr == I.CSR_ERROR:
-                n_err &= ~(wdata & I.ERR_ALL)
+                n.const_addr = (s.const_addr + 1) & 0xF
+            elif a == I.CSR_ERROR:
+                n.err &= ~(wdata & I.ERR_ALL)
                 if wdata & I.EVT_CLEAR:
-                    n_evt = 0
-            elif waddr == I.CSR_CHAN_CFG:
+                    n.evt = 0
+            elif a == I.CSR_CHAN_CFG:
                 s.od = wdata & 0xFF
                 s.init_oe = (wdata >> 8) & 0xFF
                 s.init_val = (wdata >> 16) & 0x1FFF
                 s.msb_first = (wdata >> 31) & 1
-            elif waddr == I.CSR_MATCH:
+            elif a == I.CSR_MATCH:
                 s.match = wdata & 0xFF
                 s.mask = (wdata >> 8) & 0xFF
-            elif waddr == I.CSR_FILTER:
+            elif a == I.CSR_FILTER:
                 s.filt_en = wdata & 0x1FFF
-            elif waddr == I.CSR_LANE_CFG:
+            elif a == I.CSR_LANE_CFG:
                 s.lane_cfg = wdata
-            elif waddr == I.CSR_LANE_BIT:
+            elif a == I.CSR_LANE_BIT:
                 s.lane_period = wdata & 0xFFFF
-            elif waddr == I.CSR_CRC_POLY:
+            elif a == I.CSR_CRC_POLY:
                 s.crc_poly = wdata
-            elif waddr == I.CSR_CRC_INIT:
+            elif a == I.CSR_CRC_INIT:
                 s.crc_init = wdata
-            elif waddr == I.CSR_CRC_RESIDUE:
+            elif a == I.CSR_CRC_RESIDUE:
                 s.crc_residue = wdata
-            elif waddr == I.CSR_LANE_SYNC:
+            elif a == I.CSR_LANE_SYNC:
                 s.lane_sync = wdata & 0x1FFFFF
-            elif waddr == I.CSR_START:
+            elif a == I.CSR_START:
                 s.start = wdata & 0x3F
-            elif waddr == I.CSR_PASS:
+            elif a == I.CSR_PASS:
                 s.pass_cfg = wdata & 0x01FF01FF
-        if srst:
-            n_tx, n_rx = [], []
-            n_err, n_evt = 0, 0
-        if init:
-            n_state, n_phase, n_fcnt = s.start, I.PH_FETCH, 0
-            n_link = 0
-            n_val, n_oe = s.init_val, s.init_oe
-            n_pend = 0
-            n_runA = n_runB = 0
-            n_lateA = n_lateB = 255
-            n_cnt = n_sr = 0
-            n_last = 0
-            n_stepping = 1 if step_p else 0
+            elif a == I.CSR_TIMER_SCALE:
+                s.tscale = wdata & 0xFFF
+            elif a == I.CSR_PIN_INV:
+                s.inv_in = wdata & 0x1FFF
+                s.inv_out = (wdata >> 16) & 0x1FFF
+        if x.srst:
+            n.tx, n.rx = [], []
+            n.err, n.evt = 0, 0
+        if x.init:
+            n.state, n.phase, n.fcnt = s.start, I.PH_FETCH, 0
+            n.link = 0
+            n.out_val, n.out_oe = s.init_val, s.init_oe
+            n.pend = 0
+            n.runA = n.runB = 0
+            n.lateA = n.lateB = 255
+            n.cnt = n.sr = 0
+            n.last_q = 0
+            n.stepping = 1 if x.step_p else 0
 
-        # commit 
-        if mem_write is not None:
-            s.mem[mem_write[0]] = mem_write[1]
-        s.h_s2, s.h_s1 = s.h_s1, host_in
-        s.tck_p = tck
-        s.bitcnt, s.shin, s.sh_q, s.tdo_sr = n_bitcnt, n_shin, n_sh_q, n_tdo
-        s.st_tx, s.st_rx, s.st_n = n_st_tx, n_st_rx, n_st_n
-        s.ld_next, s.skip, s.pres_v = n_ld_next, n_skip, n_pres_v
-        s.last_q = n_last
-        s.go_q, s.rb_q = n_go_q, n_rb_q
-        s.run, s.stepping = n_run, n_stepping
-        s.rule_addr, s.rule_lo, s.rule_hi = n_rule_addr, n_rule_lo, n_rule_hi
-        s.const_addr = n_const_addr
-        s.err, s.evt = n_err, n_evt
-        s.mem_dout = n_mem_dout
-        s.wpend, s.rpend, s.paddr = n_wpend, n_rpend, n_paddr
-        ones = s.s2 & s.prev & s.h2 & s.h3
+    # commit every next value, then the free-running parts
+    def _commit(self, n, x):
+        s = self
+        if x.mem_write is not None:
+            s.mem[x.mem_write[0]] = x.mem_write[1]
+        for k, v in vars(n).items():
+            if k != "_cur":
+                setattr(s, k, v)
+        s.out_oe &= 0xFF
+        s.fcnt &= 7
+        s.h_s2, s.h_s1 = s.h_s1, x.host_in
+        s.tck_p = x.tck
+        ones = s.s2 & s.prev & s.h2 & s.h3          # glitch filter
         zeros = ~(s.s2 | s.prev | s.h2 | s.h3)
         s.fq, s.fv = s.fv, (s.fv | ones) & ~zeros & 0x1FFF
         s.h3, s.h2 = s.h2, s.prev
-        s.prev, s.s2, s.s1 = s.s2, s.s1, pins_in
+        s.prev, s.s2, s.s1 = s.s2, s.s1, x.pins_in
         s.lane.commit()
         s.frame.commit()
-        s.pend = n_pend
-        s.out_val, s.out_oe = n_val, n_oe & 0xFF
-        s.state, s.phase, s.fcnt = n_state, n_phase, n_fcnt & 7
-        s.link = n_link
-        s.cache, s.act, s.snap = n_cache, n_act, n_snap
-        s.tA, s.runA, s.tB, s.runB = n_tA, n_runA, n_tB, n_runB
-        s.lateA, s.lateB = n_lateA, n_lateB
-        s.now = (s.now + 1) & M16
-        s.stamp, s.meas = n_stamp, n_meas
-        s.sr, s.cnt = n_sr, n_cnt
-        s.tx, s.rx = n_tx, n_rx
+        s.now = (s.now + 1) & M31
 
     # event a rule consumes
     def _event(self, word):
@@ -1182,12 +1220,12 @@ class Frame:
         if is_rx and slot:
             n.update(rbase=cval & 0x7FF, rx_cnt=0, wpend=0, rsel=1)
         if wr_tx:
-            n.update(tx_cfg=wdata, tptr=wdata & 0x7FF, tleft=(wdata >> 11) & 0xFFF,
+            n.update(tx_cfg=wdata & 0x807FFFFF, tptr=wdata & 0x7FF, tleft=(wdata >> 11) & 0xFFF,
                      bvalid=0, treq=1 if (wdata >> 11) & 0xFFF else 0, tsel=0, go_pend=0)
             if n["rd_who"] == self.W_TX:
                 n["rd_who"] = self.W_NONE
         if wr_rx:
-            n.update(rx_cfg=wdata, rx_cnt=0, wpend=0, rsel=0, rbase=wdata & 0x7FF)
+            n.update(rx_cfg=wdata & 0x800007FF, rx_cnt=0, wpend=0, rsel=0, rbase=wdata & 0x7FF)
         if init:
             n["go_pend"] = 0
         # the memory: a write leaves the output register alone

@@ -20,7 +20,7 @@
 * value is forced to 0 so the pad can only pull low or float.
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/09/2026
 **************************************************************/
 
 `default_nettype none
@@ -41,6 +41,7 @@ wire        tdo, evt, err_any;
 wire [12:0] out_val;
 wire [7:0]  out_oe;
 wire [7:0]  cfg_od;
+wire [12:0] inv_in, inv_out;   // PIN_INV: an inverted line needs no program change
 
 reflex_core u_core (
 	.clk    (clk),
@@ -51,14 +52,18 @@ reflex_core u_core (
 	.tdo    (tdo),
 	.evt    (evt),
 	.err_any(err_any),
-	.pins_in({ui_in[7:3], uio_in}),
+	.pins_in({ui_in[7:3], uio_in} ^ inv_in),
 	.out_val(out_val),
 	.out_oe (out_oe),
-	.cfg_od (cfg_od)
+	.cfg_od (cfg_od),
+	.inv_in (inv_in),
+	.inv_out(inv_out)
 );
 
-assign uo_out  = {out_val[12:8], err_any, evt, tdo};
-assign uio_out = out_val[7:0] & ~cfg_od;
+// output inversion acts on push-pull values only: an open-drain channel
+// still only pulls low or lets go
+assign uo_out  = {out_val[12:8] ^ inv_out[12:8], err_any, evt, tdo};
+assign uio_out = (out_val[7:0] ^ inv_out[7:0]) & ~cfg_od;
 assign uio_oe  = out_oe;
 
 wire _unused = &{ena, 1'b0};

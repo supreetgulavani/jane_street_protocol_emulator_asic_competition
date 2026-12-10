@@ -129,8 +129,12 @@ The compiler knows these three numbers (4, 1, 6) and uses them to check every
 
 ## 5. Timers
 
-- Two 16-bit down-counters, A and B. Load sources: a constant from the
-  16 × 16-bit constant table, or the measured interval (×1, ÷2, ×2).
+- Two down-counters, A and B, 31 bits, counting single cycles. Load
+  sources: a constant from the 16 × 16-bit constant table, shifted left by
+  the timer's own scale (TIMER_SCALE, 0 to 15: up to 0xFFFF << 15 cycles,
+  35.8 s at 60 MHz), or the measured interval (×1, ÷2, ×2) shifted back by
+  the measure scale. The scale only widens the load value: expiry, the
+  early event and `+=` are the same cycle-exact logic at every scale.
 - **`timer A = N`:** the rule triggered by that timer runs N cycles after
   the rule that loaded it (N ≥ 2 inside a state, N ≥ 7 across a state
   change), *if nothing delays it*. A lower-numbered rule of the same state
@@ -148,8 +152,10 @@ The compiler knows these three numbers (4, 1, 6) and uses them to check every
   stopped. The free-running `now` counter keeps counting, so a capture
   interval that spans a pause includes the paused time (a recorded decision).
 - Loading or stopping a timer discards its pending event.
-- **Capture:** a free-running 16-bit counter `now`; the `capture` action does
-  `meas ← now − stamp; stamp ← now`. Two captures in two rules give the exact
+- **Capture:** a free-running 31-bit counter `now` (TIMESTAMP shows its low
+  16 bits); the `capture` action does `meas ← (now − stamp) >> measure
+  scale`, saturated at 0xFFFF (an interval too long reads 0xFFFF, never a
+  wrapped value), and `stamp ← now`. Two captures in two rules give the exact
   number of cycles between the two triggering events, because both events
   pass through the same fixed pipeline. This is what auto-baud and PULSEWIRE
   use: time measured on the wire becomes an operand.
@@ -211,6 +217,14 @@ last. `store_rx_last` tags a received byte the same way for the host.
 | 12 | MATCH | [7:0] match, [15:8] mask |
 | 13 | ID | 0x52464C58 ("RFLX") |
 | 14 | FILTER | [12:0] glitch filter on, per input pin (0..7 uio, 8..12 in) |
+| 29 | START | [5:0] the state init starts from; read: [13:8] the link register |
+| 30 | PASS | two pin-to-pin routes, `docs/compiler.md` |
+| 31 | VERSION | read only: [7:0] revision (2), [31:8] features: 8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter, 12 subroutines, 13 timer scale, 14 pin inversion |
+| 32 | TIMER_SCALE | [3:0] timer A, [7:4] timer B, [11:8] measure: shift 0 to 15 |
+| 33 | PIN_INV | [12:0] input inverted before the synchronizer, [28:16] push-pull output inverted at the pad (not open-drain channels). For inverted lines (RS-232 levels through one transistor, active-low sensors, the other Manchester convention) without a program change |
+
+Registers 15 and 16 are the stream commands; 17 to 28 are the lane and the
+frame buffer (`docs/lane.md`).
 
 The same map is in `docs/reflex_csr.rdl` for gen_tool. The serial framing
 sits in front of a plain `csr_we / csr_re / addr / data` interface inside

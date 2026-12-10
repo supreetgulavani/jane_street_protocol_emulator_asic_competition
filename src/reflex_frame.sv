@@ -12,7 +12,7 @@
 *              cycle for cycle.
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/03/2026
+* Revision Date: 12/09/2026
 **************************************************************/
 
 `default_nettype none
@@ -190,7 +190,7 @@ always_ff @(posedge clk) begin
 			rsel   <= 1'b1;
 		end
 		if (wr_tx) begin
-			tx_cfg  <= wdata;
+			tx_cfg  <= wdata & 32'h807F_FFFF;  // [31] lane, [22:11] len, [10:0] base
 			tptr    <= wdata[10:0];
 			tleft   <= wdata[22:11];
 			bvalid  <= 1'b0;
@@ -200,7 +200,7 @@ always_ff @(posedge clk) begin
 			if (g_t) rd_who <= W_NONE;
 		end
 		if (wr_rx) begin
-			rx_cfg <= wdata;
+			rx_cfg <= wdata & 32'h8000_07FF;   // [31] lane, [10:0] base
 			rx_cnt <= 12'd0;
 			wpend  <= 1'b0;
 			rsel   <= 1'b0;

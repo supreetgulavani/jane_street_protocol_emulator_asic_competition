@@ -8,7 +8,7 @@ is on."""
 import cocotb
 from cocotb.triggers import Timer
 
-from bench import Bench, program
+from bench import Bench, program, until
 from models import can as C
 from reflex_c import isa as I
 
@@ -65,14 +65,6 @@ async def event(b):
     err = b.error
     await b.clear_flags()
     return err
-
-
-async def until(cond, us=2000):
-    for _ in range(us):
-        if cond():
-            return
-        await Timer(1, unit="us")
-    raise AssertionError("timed out")
 
 
 @cocotb.test()

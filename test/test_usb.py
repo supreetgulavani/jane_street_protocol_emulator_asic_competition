@@ -9,7 +9,7 @@ the minimum inter-packet gap. Lockstep with the reference model is on."""
 import cocotb
 from cocotb.triggers import Timer
 
-from bench import Bench, program
+from bench import Bench, program, until
 from models import usb as U
 from reflex_c import isa as I
 
@@ -194,14 +194,6 @@ async def enumerate_keyboard(host, fw):
     await host.control_out(7, req(0x21, 0x0A, 0, 0))               # SET_IDLE
     assert await host.control_in(7, req(0x81, 0x06, 0x2200, 0, len(REPORT))) == REPORT
     assert fw.config == 1
-
-
-async def until(cond, us=2000):
-    for _ in range(us):
-        if cond():
-            return
-        await Timer(1, unit="us")
-    raise AssertionError("timed out")
 
 
 def check_bus(host, b, fw):

@@ -20,7 +20,10 @@ One `.rfx` file per protocol. `#` starts a comment.
     const BIT = 115200 baud              # real units, converted to cycles
     pin tx = out[0] idle 1               # out[n], in[n], or uio[n] push-pull|open-drain
     pin scl = uio[2] open-drain idle z filter   # 'filter': ignore spikes < 4 cycles, +4 cycles
+    pin rx = in[1] invert                # 'invert': the line is inverted at the pad (push-pull only)
     match 0xA0 mask 0xFE                 # optional: for 'match' conditions
+    timer A scale 256                    # optional: the compiler picks one if needed
+    measure scale 16                     # optional: 'load_meas' and 'timer = meas' count 16 cycles
 
     state IDLE:
       on tx_ready: load_tx; cnt = 8; drive tx 0; timer A = BIT -> DATA
@@ -33,6 +36,18 @@ The first state in the file is where the program starts.
 time), `cycles`, or a plain integer. A value may be followed by `* k` or
 `/ k`. Times are rounded to the nearest cycle; the listing shows the result
 and the error.
+
+**Long times (timer scale).** A timer constant may be longer than 16 bits
+(at 60 MHz, more than 1.09 ms; at most 0xFFFF << 15 cycles, 35.8 s). The
+compiler then gives that timer the smallest scale (a power of two) that fits
+every constant it is loaded from, and stores cycles / scale in the table;
+the chip counts the table value times the scale, in single cycles, so expiry
+and `+=` stay exact and only the rounding to the scale shows (in the
+listing, as an error). `timer A scale N` / `timer B scale N` fixes the
+scale; `measure scale N` divides every capture by N (saturating at 0xFFFF
+instead of wrapping) and a timer loaded from `meas` multiplies it back. A
+value that is not a timer load must fit 16 bits; a rule that loads a scaled
+timer cannot use the same constant in another action.
 
 **Rule:** `on <trigger> [if <cond> [and <cond>]] [gap <t>] [entry_gap <t>] [deadline <t>]: <actions> [-> NEXT [| <branch> -> ALT [!flag]]]`
 

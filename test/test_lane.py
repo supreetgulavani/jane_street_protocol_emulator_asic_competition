@@ -14,6 +14,7 @@ import cocotb
 from cocotb.triggers import RisingEdge
 
 from bench import Bench
+from models.util import lsb_bits
 from reflex_c import compile_text, isa as I
 
 
@@ -29,10 +30,6 @@ def crc_norm(bits, poly, init, w):
     for d in bits:
         c = (((c << 1) & 0xFFFFFFFF) ^ (poly if ((c >> (w - 1)) & 1) ^ d else 0)) & m
     return c
-
-
-def lsb_bits(bs):
-    return [(b >> i) & 1 for b in bs for i in range(8)]
 
 
 def msb_bits(bs):

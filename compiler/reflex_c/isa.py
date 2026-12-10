@@ -102,6 +102,21 @@ CSR_FBUF_ADDR, CSR_FBUF_DATA, CSR_FBUF_TX, CSR_FBUF_RX, CSR_FBUF_RXCNT = 24, 25,
 CSR_START = 29
 # pass-through: route r in [16r+8:16r] = {enable, dst channel[3:0], src pin[3:0]}
 CSR_PASS = 30
+# VERSION (read only): [7:0] revision, [31:8] one bit per feature (FEAT_*)
+CSR_VERSION = 31
+# TIMER_SCALE: [3:0] timer A, [7:4] timer B, [11:8] measure: shift 0..15.
+# A timer loaded from a constant counts const << shift cycles; the measured
+# interval is cycles >> shift (saturated at 0xFFFF).
+CSR_TIMER_SCALE = 32
+# PIN_INV: [12:0] pin inputs inverted, [28:16] push-pull outputs inverted
+CSR_PIN_INV = 33
+FEAT_LANE, FEAT_FBUF, FEAT_PASS, FEAT_FILTER = 1 << 8, 1 << 9, 1 << 10, 1 << 11
+FEAT_CALL, FEAT_TSCALE, FEAT_PIN_INV = 1 << 12, 1 << 13, 1 << 14
+VERSION_REV = 2
+VERSION_VALUE = (VERSION_REV | FEAT_LANE | FEAT_FBUF | FEAT_PASS | FEAT_FILTER
+                 | FEAT_CALL | FEAT_TSCALE | FEAT_PIN_INV)
+MAX_SHIFT = 15
+MAX_TIMER = 0xFFFF << MAX_SHIFT   # longest timer load, in cycles
 RET_STATE = 63          # next = 63 with the link bit: return
 FBUF_SIZE = 2048
 FBUF_LEN_SHIFT = 11      # FBUF_TX: [10:0] base, [22:11] length

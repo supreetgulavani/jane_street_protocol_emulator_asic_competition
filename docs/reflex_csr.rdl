@@ -62,4 +62,9 @@ addrmap reflex_csr {
     reg { field {} start[5:0] = 0; field { sw = r; hw = w; } link[13:8]; } START @ 0x74;
     reg { field {} src0[3:0] = 0; field {} dst0[7:4] = 0; field {} en0[8:8] = 0;
           field {} src1[19:16] = 0; field {} dst1[23:20] = 0; field {} en1[24:24] = 0; } PASS @ 0x78;
+
+    // post-silicon reconfiguration (docs/rules.md)
+    reg { default sw = r; field {} rev[7:0] = 0x02; field {} features[31:8] = 0x7F; } VERSION @ 0x7C;
+    reg { field {} shift_a[3:0] = 0; field {} shift_b[7:4] = 0; field {} shift_meas[11:8] = 0; } TIMER_SCALE @ 0x80;
+    reg { field {} inv_in[12:0] = 0; field {} inv_out[28:16] = 0; } PIN_INV @ 0x84;
 };

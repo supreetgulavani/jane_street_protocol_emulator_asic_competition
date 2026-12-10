@@ -71,7 +71,58 @@ def test_same_program_other_clock():
 # one test per check
 
 def test_refuses_value_that_does_not_fit_16_bits():
-    bad("const SLOW = 300 baud\nstate S:\n  on a rise: timer A = SLOW\n", "does not fit 16 bits")
+    # only a timer can scale a value: a 300-baud bit (166 667 cycles at 50 MHz)
+    # is fine for a timer, not for a byte or a count
+    bad("const SLOW = 300 baud\nstate S:\n  on a rise: cnt = SLOW\n", "does not fit 16 bits")
+    bad("state S:\n  on a rise: cnt = 70000\n", "does not fit 16 bits")
+    bad("const VERY = 60s\nstate S:\n  on a rise: timer A = VERY\n", "does not fit a timer")
+
+
+TIMED = "state S:\n  on a rise: timer A = {a} -> T\nstate T:\n  on timer A: timer B = {b} -> S\n"
+
+
+def test_timer_scale_is_picked_per_timer():
+    """A timer loaded from a constant too long for 16 bits gets the smallest
+    shift that fits all its loads; the table stores cycles >> shift."""
+    img = compile_text(HDR + "const LEAD = 9ms\nconst BIT = 562.5us\n"
+                       + TIMED.format(a="LEAD", b="BIT"), "t.rfx")
+    # 9 ms = 450 000 cycles at 50 MHz: shift 3 (8 x 56 250); BIT = 28 125 fits
+    assert img.tscale == 3 and img.consts == [56250, 28125]
+    assert (I.CSR_TIMER_SCALE, 3) in img.csr_writes()
+    assert any("timer A scale 8" in t for t in img.timing)
+    # a declared scale wins, and B and the measure have their own fields
+    img = compile_text(HDR + "timer B scale 16\nmeasure scale 4\n"
+                       + TIMED.format(a="100us", b="100us"), "t.rfx")
+    assert img.tscale == (4 << 4) | (2 << 8) and img.consts == [5000, 313]
+    # a short program needs no scale, and still writes 0 (no leftover scale)
+    img = compile_text(HDR + TIMED.format(a="10us", b="10us"), "t.rfx")
+    assert img.tscale == 0 and (I.CSR_TIMER_SCALE, 0) in img.csr_writes()
+
+
+def test_refuses_bad_timer_scale():
+    bad("timer A scale 3\n" + TIMED.format(a="10us", b="10us"), "power of two")
+    bad("timer A scale 65536\n" + TIMED.format(a="10us", b="10us"), "power of two")
+    bad("timer A scale 2\ntimer A scale 4\n" + TIMED.format(a="10us", b="10us"),
+        "declared twice")
+    bad("timer A scale 1024\n" + TIMED.format(a="100ns", b="10us"), "rounds to 0")
+    bad("timer A scale 1\n" + TIMED.format(a="2ms", b="10us"), "more than 0xFFFF")
+    bad("const L = 9ms\nstate S:\n  on a rise: timer A = L; cnt = L -> S\n",
+        "cnt: constant L = 450000 does not fit 16 bits")
+    # C fits 16 bits, but timer A is scaled for LEAD: the count would see C / 8
+    bad("const LEAD = 9ms\nconst C = 200cycles\nstate S:\n"
+        "  on a rise: timer A = LEAD -> T\nstate T:\n  on timer A: timer A = C; cnt = C -> S\n",
+        "also uses it in another action, which would see it divided by 8")
+
+
+def test_invert_pin_option():
+    img = compile_text("clock 50MHz\npin a = in[0] invert\npin y = out[1] idle 0 invert\n"
+                       "pin b = uio[2] push-pull idle 0 invert\n"
+                       "state S:\n  on a rise: drive y 1; drive b 1\n", "t.rfx")
+    assert img.pin_inv == (1 << 8) | (1 << 2) | (((1 << 9) | (1 << 2)) << 16)
+    assert (I.CSR_PIN_INV, img.pin_inv) in img.csr_writes()
+    assert "invert" in img.listing()
+    bad("pin z = uio[3] open-drain invert\nstate S:\n  on a rise: drive y 1\n",
+        "cannot be inverted")
 
 
 def test_refuses_unknown_state_pin_const():

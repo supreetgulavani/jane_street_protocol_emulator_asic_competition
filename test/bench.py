@@ -12,7 +12,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, RisingEdge
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "compiler"))
@@ -59,10 +59,6 @@ class Bench:
         bit = 1 << ch
         self.ext_low = (self.ext_low | bit) if low else (self.ext_low & ~bit)
         self.dut.ext_low.value = self.ext_low
-
-    def set_uio(self, ch, val):
-        """Drive uio line ch from outside as a push-pull source."""
-        self.pull(ch, not val)
 
     def line(self, ch):
         return (int(self.dut.uio_line.value) >> ch) & 1
@@ -283,3 +279,12 @@ def swap_edges(src_name):
 
 def bit(sig, n):
     return (int(sig.value) >> n) & 1
+
+
+async def until(cond, us=2000):
+    """Wait, in 1 us steps, until cond() holds; fail after `us` microseconds."""
+    for _ in range(us):
+        if cond():
+            return
+        await Timer(1, unit="us")
+    raise AssertionError("timed out")

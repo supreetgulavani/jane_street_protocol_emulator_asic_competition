@@ -4,7 +4,7 @@
 * 
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/09/2026
 **************************************************************/
 
 `default_nettype none
@@ -36,6 +36,9 @@ module reflex_host (
     output logic [7:0]  cfg_match,
     output logic [7:0]  cfg_mask,
     output logic [12:0] cfg_filter,   // glitch filter on, per input pin
+    output logic [11:0] tmr_scale,    // TIMER_SCALE: {measure, B, A} shifts
+    output logic [12:0] inv_in,       // PIN_INV: pin inputs inverted
+    output logic [12:0] inv_out,      // PIN_INV: push-pull outputs inverted
 
     // serial lane configuration (docs/lane.md)
     output logic [31:0] lane_cfg,
@@ -109,8 +112,13 @@ localparam logic [6:0] CSR_CTRL = 7'd0, CSR_STATUS = 7'd1, CSR_RULE_ADDR = 7'd2,
 						CSR_CRC_INIT = 7'd20, CSR_CRC_RESIDUE = 7'd21, CSR_LANE_SYNC = 7'd22,
 						CSR_CRC_VALUE = 7'd23, CSR_FBUF_ADDR = 7'd24, CSR_FBUF_DATA = 7'd25,
 						CSR_FBUF_TX = 7'd26, CSR_FBUF_RX = 7'd27, CSR_FBUF_RXCNT = 7'd28,
-						CSR_START = 7'd29, CSR_PASS = 7'd30;
+						CSR_START = 7'd29, CSR_PASS = 7'd30, CSR_VERSION = 7'd31,
+						CSR_TIMER_SCALE = 7'd32, CSR_PIN_INV = 7'd33;
 localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
+// VERSION: [7:0] revision, [31:8] one bit per feature a program may check
+//   8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter,
+//   12 subroutines (START, call/return), 13 timer scale, 14 pin inversion
+localparam logic [31:0] VERSION_VALUE = 32'h0000_7F02;
 
 //serial front
 logic [2:0]  h_s1, h_s2;            // (tdi, tms, tck)
@@ -297,6 +305,9 @@ if (!rst_n) begin
 	lane_sync     <= 21'd0;
 	start_state   <= 6'd0;
 	pass_cfg      <= 32'd0;
+	tmr_scale     <= 12'd0;
+	inv_in        <= 13'd0;
+	inv_out       <= 13'd0;
 	err           <= 5'd0;
 	evt           <= 1'b0;
 end else begin
@@ -352,6 +363,11 @@ end else begin
 		CSR_LANE_SYNC:   lane_sync   <= wdata[20:0];
 		CSR_START:       start_state <= wdata[5:0];
 		CSR_PASS:        pass_cfg    <= wdata & 32'h01FF_01FF;
+		CSR_TIMER_SCALE: tmr_scale   <= wdata[11:0];
+		CSR_PIN_INV: begin
+			inv_in  <= wdata[12:0];
+			inv_out <= wdata[28:16];
+		end
 		default: ;
 	endcase
 	end
@@ -395,6 +411,9 @@ case (raddr)
 	CSR_FBUF_RXCNT: rdata = {20'd0, fb_rx_cnt};
 	CSR_START:      rdata = {18'd0, link, 2'd0, start_state};
 	CSR_PASS:       rdata = pass_cfg;
+	CSR_VERSION:    rdata = VERSION_VALUE;
+	CSR_TIMER_SCALE: rdata = {20'd0, tmr_scale};
+	CSR_PIN_INV:    rdata = {3'd0, inv_out, 3'd0, inv_in};
 	default:        rdata = 32'd0;
 endcase
 end

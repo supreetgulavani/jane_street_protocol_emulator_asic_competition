@@ -75,7 +75,7 @@ TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix.
 # Override on the command line to run a subset: make COCOTB_TEST_MODULES=test_uart
-COCOTB_TEST_MODULES ?= test_core,test_uart,test_spi,test_stream,test_lane,test_frame,test_link,test_pass,test_jtag,test_swd,test_ps2,test_can,test_usb,test_eth,test_i2c,test_onewire,test_pulsewire,test_random
+COCOTB_TEST_MODULES ?= test_core,test_reconf,test_uart,test_spi,test_stream,test_lane,test_frame,test_link,test_pass,test_jtag,test_swd,test_ps2,test_can,test_usb,test_eth,test_i2c,test_onewire,test_pulsewire,test_random
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

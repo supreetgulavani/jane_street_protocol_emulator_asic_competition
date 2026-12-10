@@ -27,6 +27,8 @@ by the bit time, so it shares nothing with the lane's mid-bit sampler.
 from cocotb.triggers import First, Timer
 from cocotb.utils import get_sim_time
 
+from .util import lsb_bits
+
 DP, DM = 0, 1
 J, K, SE0, SE1 = "J", "K", "SE0", "SE1"
 
@@ -53,10 +55,6 @@ def crc16(bits):
         if fb:
             r ^= 0x8005
     return r ^ 0xFFFF
-
-
-def lsb_bits(bs):
-    return [(v >> i) & 1 for v in bs for i in range(8)]
 
 
 def token(pid, addr, ep):
