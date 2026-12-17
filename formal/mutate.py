@@ -45,6 +45,9 @@ muts={
  "L8 Manchester halves not complemented": ("reflex_lane.sv", "C_MAN:   begin n_lvl = ~bit_v; n_cur = bit_v; end", "C_MAN:   begin n_lvl = bit_v; n_cur = bit_v; end", LANE),
  "L9 TX underrun stops silently": ("reflex_lane.sv", "n_tx_on = 1'b0; t_err = 1'b1;          // underrun: stop", "n_tx_on = 1'b0;", LANE),
  "L10 RX byte still pushed in the cycle of rx_stop": ("reflex_lane.sv", "n_rx_on = 1'b0; rx_push = 1'b0; r_byte = 1'b0;", "n_rx_on = 1'b0; r_byte = 1'b0;", LANE),
+ "L11 BMC 0 changes at mid-bit": ("reflex_lane.sv", "n_lvl  = (code == C_BMC) ? (lvl ^ cur) : cur;", "n_lvl  = (code == C_BMC) ? ~lvl : cur;", LANE),
+ "L12 BMC no change at the bit boundary": ("reflex_lane.sv", "C_BMC:   begin n_lvl = ~b_lvl; n_cur = bit_v; end", "C_BMC:   begin n_lvl = b_lvl; n_cur = bit_v; end", LANE),
+ "L13 BMC last bit not closed": ("reflex_lane.sv", "n_lvl = (code != C_BMC) ? 1'b1 : (ein ? lvl : ~lvl);", "n_lvl = (code != C_BMC) ? 1'b1 : lvl;", LANE),
  # frame buffer proof (reflex_frame.sby)
  "F0 no change (control: must NOT be caught)": ("reflex_frame.sv", "`default_nettype none", "`default_nettype none", FRAME),
  "F1 RX holding register not emptied when written": ("reflex_frame.sv", "if (g_w) wpend <= 1'b0;", "", FRAME),

@@ -3,7 +3,7 @@
 # Properties live in the `ifdef FORMAL_LANE block at the end of
 # src/reflex_lane.sv: CRC against a bit-by-bit reference, CRC append order
 # and length, stuffing run limit (TX) and stuff removal and error (RX),
-# Manchester mid-bit transition, no silent TX stop, no RX byte after a stop.
+# Manchester mid-bit transition, BMC boundary and mid-bit changes, no silent TX stop, no RX byte after a stop.
 #
 # Task 'cover' is the non-vacuity check: every cover statement must be
 # reached by a trace from reset (a stuff bit sent, a CRC sent to its end, a

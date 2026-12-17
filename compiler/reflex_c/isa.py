@@ -112,9 +112,10 @@ CSR_TIMER_SCALE = 32
 CSR_PIN_INV = 33
 FEAT_LANE, FEAT_FBUF, FEAT_PASS, FEAT_FILTER = 1 << 8, 1 << 9, 1 << 10, 1 << 11
 FEAT_CALL, FEAT_TSCALE, FEAT_PIN_INV = 1 << 12, 1 << 13, 1 << 14
+FEAT_BMC = 1 << 15
 VERSION_REV = 2
 VERSION_VALUE = (VERSION_REV | FEAT_LANE | FEAT_FBUF | FEAT_PASS | FEAT_FILTER
-                 | FEAT_CALL | FEAT_TSCALE | FEAT_PIN_INV)
+                 | FEAT_CALL | FEAT_TSCALE | FEAT_PIN_INV | FEAT_BMC)
 MAX_SHIFT = 15
 MAX_TIMER = 0xFFFF << MAX_SHIFT   # longest timer load, in cycles
 RET_STATE = 63          # next = 63 with the link bit: return
@@ -123,7 +124,7 @@ FBUF_LEN_SHIFT = 11      # FBUF_TX: [10:0] base, [22:11] length
 FBUF_LANE = 1 << 31      # FBUF_TX / FBUF_RX: the lane uses the buffer instead of the FIFO
 M_NONE, M_PTR, M_LOAD, M_STORE = range(4)
 L_NONE, L_TX, L_TX_CRC, L_ABORT, L_RX, L_RX_STOP, L_CRC_RESET = range(7)
-LC_NRZ, LC_NRZI, LC_MAN = 0, 1, 2              # line codes
+LC_NRZ, LC_NRZI, LC_MAN, LC_BMC = 0, 1, 2, 3     # line codes (BMC: biphase mark)
 LS_NONE, LS_ONES, LS_EQUAL = 0, 1, 2           # stuffing
 LE_NONE, LE_USB, LE_HOLD = 0, 1, 2             # end patterns
 FIFO_LAST = 1 << 8       # TX_FIFO write: tag the byte as the end of a message

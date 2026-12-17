@@ -35,6 +35,7 @@ lane does *every bit*.
 | USB low-speed | 1.5 Mbit/s: 40 cycles at 60 MHz | NRZI (0 toggles), differential D+/D- | a 0 after six 1s | CRC5 tokens, CRC16 data, LSB first, inverted | up to 8 data bytes + PID + CRC |
 | 10BASE-T | 10 Mbit/s: half-bit 3 cycles at 60 MHz | Manchester, differential TD+/TD- | none | CRC32, LSB first, inverted | 64 to 1518 bytes |
 | CAN 2.0A | up to 1 Mbit/s | NRZ, open drain | complement after 5 equal bits | CRC15, MSB first | up to 8 data bytes |
+| USB-PD, S/PDIF-like | 300 kbit/s (USB-PD): half-bit 100 cycles | biphase mark (BMC), one wire | none | CRC32 (USB-PD) | (USB-PD's 4b5b symbols are the program's job) |
 
 ## Decisions this proposal needs
 
@@ -67,13 +68,25 @@ lane does *every bit*.
                  ^ ops from the executing rule      | events to the matcher
 ```
 
-- **Bit timer:** cycles per bit (per half-bit in Manchester), 16 bits.
+- **Bit timer:** cycles per bit (per half-bit in Manchester and BMC), 16 bits.
 - **TX:** takes bytes from the TX FIFO or the frame buffer, shifts them out
   LSB or MSB first, inserts stuff bits, line-codes them onto one pin or a
   complementary pair, and can append the CRC (optionally inverted) at the end.
 - **RX:** samples one pin; NRZ and NRZI re-align the bit clock on every edge;
   Manchester decodes from the spacing of edges (short = half a bit, long = a
-  whole bit), which works at 6 samples per bit. Removes stuff bits, assembles
+  whole bit), which works at 6 samples per bit. BMC (biphase mark, `code
+  bmc`) also decodes from the spacing: a whole bit between changes is a 0,
+  two halves a 1, so the polarity of the line does not matter. A gap counts
+  as a whole bit above 1.5 half-bits, so each change may be off by up to a
+  quarter of a bit (the jittered test uses 22 to 38 cycles for a 30-cycle
+  half). The first change after `lane rx` is taken as a bit boundary, so
+  start the receiver while the line is idle; a half followed by a whole bit
+  is an error, after which the next whole bit puts the receiver back in
+  phase. BMC TX starts from 0 (idle the pin at 0): every bit starts with a
+  change, a 1 changes again at mid-bit, and one more change closes the last
+  bit, after which the line holds (`end hold`: six half-bits; `end none`:
+  one) and the lane lets go of the pin. The receiver needs half-bits of at
+  most 255 cycles (60 MHz: down to about 120 kbit/s). Removes stuff bits, assembles
   bytes into the RX FIFO or the frame buffer, keeps the CRC, flags a stuffing
   error, and counts bytes.
 - **CRC:** one bit-serial LFSR, width 5 to 32, polynomial, initial value,
@@ -120,8 +133,8 @@ New trigger sources, in free codes 9 to 15:
 |---|---|---|
 | 9 | `lane done` | TX finished (data, CRC, end pattern) |
 | 10 | `lane byte` | RX pushed a byte into the RX FIFO |
-| 11 | `lane end` | RX: Manchester line went idle, frame over (RX stops) |
-| 12 | `lane error` | TX underrun, RX stuffing error or Manchester violation |
+| 11 | `lane end` | RX: Manchester or BMC line went idle, frame over (RX stops) |
+| 12 | `lane error` | TX underrun, RX stuffing error, Manchester or BMC violation |
 | 13 | `crc ok` / `crc bad` | level: RX CRC equals the residue |
 | 14 | `lane busy` / `lane idle` | level |
 
@@ -129,8 +142,8 @@ Registers (15 and 16 are the stream commands):
 
 | Addr | Register | Fields |
 |---|---|---|
-| 17 | LANE_CFG | [1:0] code (0 NRZ, 1 NRZI, 2 Manchester), [3:2] stuffing (0 none, 1 a 0 after N ones, 2 the complement after N equal bits), [6:4] N, [7] LSB first, [11:8] TX channel p, [15:12] TX channel n (driven inverted), [16] p on, [17] n on, [21:18] RX pin, [23:22] end (0 none, 1 USB SE0 SE0 J, 2 six slots at 1), [29:24] CRC width, [30] CRC reflected, [31] CRC sent inverted |
-| 18 | LANE_BIT | [15:0] cycles per bit (per half-bit in Manchester) |
+| 17 | LANE_CFG | [1:0] code (0 NRZ, 1 NRZI, 2 Manchester, 3 BMC), [3:2] stuffing (0 none, 1 a 0 after N ones, 2 the complement after N equal bits), [6:4] N, [7] LSB first, [11:8] TX channel p, [15:12] TX channel n (driven inverted), [16] p on, [17] n on, [21:18] RX pin, [23:22] end (0 none, 1 USB SE0 SE0 J, 2 six slots at 1), [29:24] CRC width, [30] CRC reflected, [31] CRC sent inverted |
+| 18 | LANE_BIT | [15:0] cycles per bit (per half-bit in Manchester and BMC) |
 | 19, 20, 21 | CRC_POLY, CRC_INIT, CRC_RESIDUE | 32 bits each |
 | 22 | LANE_SYNC | [7:0] sync byte, [8] RX hunts for it, [12:9] TX and [15:13] RX bytes at the start not covered by the CRC, [18:16] bits in a frame's first byte (0: 8), [19] TX check, [20] RX ends after a CAN frame (see CAN below) |
 | 23 | CRC_VALUE | read: the RX CRC |
@@ -148,6 +161,10 @@ byte ahead), host writes, host reads.
 The compiler writes all of these from one line, for example
 
     lane code nrzi rate 1.5MHz stuff ones 6 order lsb tx dm dp rx dp crc 16 poly 0xA001 init 0xFFFF residue 0xB001 reflect invert sync 0x80 skip 2 1 end usb
+
+`code` is `nrz`, `nrzi`, `manchester` or `bmc`; with `manchester` and `bmc`
+the rate is per bit and the compiler programs half of it. `bmc` refuses
+`end usb` (SE0 needs a pair) and warns when a TX pin idles at 1.
 
 A note found while testing: Icarus shares a function's variables between
 the processes that call it, so the TX and RX CRC steps are two separate
@@ -227,7 +244,10 @@ the standards' test vectors. A formal proof of the lane alone
 bit-by-bit reference LFSR on TX and RX; the appended CRC has the right
 length, order and inversion; stuffing never leaves more than N equal bits
 (N ones) on the wire, and RX drops every stuff bit and reports every run
-longer than N; every Manchester bit has its mid-bit transition; TX never
+longer than N; every Manchester bit has its mid-bit transition; BMC changes
+the line at every bit boundary (stuff bits and the change that closes the
+last bit included), at mid-bit for a 1 and not for a 0, and holds it through
+the end pattern; TX never
 stops without a done or error event; RX pushes nothing after a stop.
 A second proof covers the frame buffer (`formal/reflex_frame.sby`): one
 port user per cycle, the rule never waits, RX and TX bytes neither lost nor

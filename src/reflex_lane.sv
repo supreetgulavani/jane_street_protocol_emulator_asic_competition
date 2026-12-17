@@ -3,14 +3,14 @@
 * Description: serial lane: a bit-serial transmitter and receiver
 *              beside the rule engine. The rules decide what and
 *              when; the lane does every bit: bit timing, line code
-*              (NRZ, NRZI, Manchester), bit stuffing, CRC (5 to 32
+*              (NRZ, NRZI, Manchester, biphase mark), bit stuffing, CRC (5 to 32
 *              bits), sync-byte hunt and end-of-frame patterns.
 *              See docs/lane.md. The reference model
 *              (compiler/reflex_c/model.py) mirrors this cycle for
 *              cycle.
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/02/2026
+* Revision Date: 12/12/2026
 **************************************************************/
 
 `default_nettype none
@@ -22,7 +22,7 @@ module reflex_lane (
 
     // configuration (host registers)
     input  wire  [31:0] cfg,          // LANE_CFG, fields below
-    input  wire  [15:0] period,       // cycles per bit (per half-bit in Manchester)
+    input  wire  [15:0] period,       // cycles per bit (per half-bit in Manchester and BMC)
     input  wire  [31:0] poly,         // CRC polynomial (reflected when cfg.crc_refl)
     input  wire  [31:0] crc_init,     // CRC start value
     input  wire  [31:0] residue,      // RX: CRC value after a good frame
@@ -57,17 +57,18 @@ module reflex_lane (
     // to the matcher
     output logic        ev_done,      // TX: last bit (and CRC, end pattern) sent
     output logic        ev_byte,      // RX: a byte went into the RX FIFO
-    output logic        ev_end,       // RX: Manchester line went idle (frame over)
-    output logic        ev_err,       // TX underrun, RX stuffing or Manchester error
+    output logic        ev_end,       // RX: Manchester or BMC line went idle (frame over)
+    output logic        ev_err,       // TX underrun, RX stuffing, Manchester or BMC error
     output logic        crc_ok,       // RX CRC equals the residue (level)
     output logic        busy,         // TX or RX running (level)
     output logic [31:0] crc_value     // RX CRC, readable by the host
 );
 
 // ---------------------------------------------------------------- config
-// line codes: 0 NRZ, 1 NRZI, 2 Manchester; stuffing: 0 none, 1 after N ones,
+// line codes: 0 NRZ, 1 NRZI, 2 Manchester, 3 biphase mark (BMC: the line
+// changes at every bit boundary, and at mid-bit for a 1); stuffing: 0 none, 1 after N ones,
 // 2 after N equal bits; end patterns: 0 none, 1 USB (SE0 SE0 J), 2 hold 1
-localparam logic [1:0] C_NRZI = 2'd1, C_MAN = 2'd2;
+localparam logic [1:0] C_NRZI = 2'd1, C_MAN = 2'd2, C_BMC = 2'd3;
 localparam logic [1:0] S_ONES = 2'd1, S_EQUAL = 2'd2;
 localparam logic [1:0] E_NONE = 2'd0, E_USB = 2'd1;
 localparam logic [2:0] L_TX = 3'd1, L_TX_CRC = 3'd2, L_ABORT = 3'd3, L_RX = 3'd4,
@@ -144,7 +145,8 @@ logic        x, edge_x, xq;
 assign x      = (rxpin < 4'd13) ? pin_lvl[rxpin] : 1'b0;
 assign edge_x = x ^ xq;
 
-// One "slot" is one bit (one half-bit in Manchester, one end-pattern step).
+// One "slot" is one bit (one half-bit in Manchester and BMC, one end-pattern
+// step). code[1] is set for both half-bit codes.
 // A slot lasts 'period' cycles; at its end the next slot starts.
 logic        tx_on, crc_app, half, cur, lvl, se0, lastb, spend, sbit, runb, ein, tfst;
 logic [1:0]  tph;
@@ -193,7 +195,9 @@ always_comb begin
 	t_done  = 1'b0;   t_err     = 1'b0;    tx_pop  = 1'b0;
 	bit_v   = 1'b0;   have_bit  = 1'b0;    is_stuff = 1'b0; last_v = 1'b0;
 	byte_v  = 8'd0;   bits_v    = 4'd0;    cv      = 32'd0;
-	elen    = (endm == E_USB) ? 3'd3 : 3'd6;
+	// BMC with no end pattern still sends one end slot: the edge that closes
+	// the last bit, which the receiver needs to decode it
+	elen    = (endm == E_USB) ? 3'd3 : (endm == E_NONE) ? 3'd1 : 3'd6;
 	ei_now  = ein ? ei + 3'd1 : 3'd0;
 
 	b_spend = spend; b_crc_app = crc_app; b_runb = runb;
@@ -201,7 +205,9 @@ always_comb begin
 	b_tcrc = tcrc; b_tskip = tskip;
 	if (op_tx) begin
 		b_spend = 1'b0; b_crc_app = (op == L_TX_CRC); b_runb = 1'b0;
-		b_lvl  = 1'b1;                     // the line idles at 1 (J for USB)
+		// the line idles at 1 (J for USB); BMC idles at 0, so the first
+		// bit starts with a change to 1
+		b_lvl  = (code != C_BMC);
 		b_lastb = 1'b0; b_tph = P_DATA; b_nb = 4'd0; b_run = 3'd0;
 		b_tcrc = crc_init & cmask; b_tskip = sync[12:9];
 		n_tskip = b_tskip;
@@ -211,14 +217,16 @@ always_comb begin
 		n_tfst = 1'b1;
 	end
 
-	// a slot ends (or a start begins the first one). A Manchester first half
-	// becomes its second half; every other slot end takes the next bit.
+	// a slot ends (or a start begins the first one). A Manchester or BMC
+	// first half becomes its second half; every other slot end takes the
+	// next bit.
 	take = op_tx | (tx_on & (tcnt == 16'd0));
 	// (end-pattern slots, ein, are whole slots; the last bit before them
 	// still gets its second half)
-	if (take && !op_tx && code == C_MAN && !half && !ein) begin
+	if (take && !op_tx && code[1] && !half && !ein) begin
 		n_half = 1'b1;
-		n_lvl  = cur;
+		// Manchester: the bit itself; BMC: a 1 changes the line at mid-bit
+		n_lvl  = (code == C_BMC) ? (lvl ^ cur) : cur;
 		n_tcnt = per1;
 	end else if (take) begin
 		n_half = 1'b0;
@@ -266,14 +274,16 @@ always_comb begin
 			n_cleft  = cleft - 6'd1;
 			if (cleft == 6'd1) n_tph = P_END;
 		end else begin
-			// end pattern: USB = SE0, SE0, J; HOLD = six slots at 1
-			if (endm == E_NONE || (ein && ei_now == elen)) begin
+			// end pattern: USB = SE0, SE0, J; HOLD = six slots at 1. BMC
+			// changes the line in the first end slot (it closes the last
+			// bit), then holds it: HOLD is six slots at that level.
+			if ((endm == E_NONE && code != C_BMC) || (ein && ei_now == elen)) begin
 				n_tx_on = 1'b0; t_done = 1'b1; n_se0 = 1'b0; n_ein = 1'b0;
 			end else begin
 				n_ei  = ei_now;
 				n_ein = 1'b1;
 				n_se0 = (endm == E_USB) && (ei_now < 3'd2);
-				n_lvl = 1'b1;
+				n_lvl = (code != C_BMC) ? 1'b1 : (ein ? lvl : ~lvl);
 			end
 		end
 
@@ -291,6 +301,7 @@ always_comb begin
 			case (code)
 				C_NRZI:  n_lvl = bit_v ? b_lvl : ~b_lvl;
 				C_MAN:   begin n_lvl = ~bit_v; n_cur = bit_v; end
+				C_BMC:   begin n_lvl = ~b_lvl; n_cur = bit_v; end
 				default: n_lvl = bit_v;
 			endcase
 		end
@@ -336,7 +347,7 @@ logic [7:0]  rsh, hs;
 logic [3:0]  rnb;
 logic [2:0]  rrun;
 logic        rrunb;
-logic [7:0]  mg;               // cycles since the last edge (Manchester)
+logic [7:0]  mg;               // cycles since the last edge (Manchester, BMC)
 logic [31:0] rcrc;
 logic [2:0]  rskip;
 // CAN frame end (sync[20]): rbc counts the header bytes; after the third
@@ -386,13 +397,28 @@ always_comb begin
 		n_rskip = sync[15:13];
 		n_rnb = r_fnb; n_rsh = 8'd0; n_rfst = 1'b1; n_rph = 2'd0; n_rbc = 2'd0;
 	end else if (rx_on) begin
-		if (code == C_MAN) begin
-			// Manchester: classify the spacing of edges
+		if (code[1]) begin
+			// Manchester and BMC: classify the spacing of edges
 			n_mg = (mg == 8'hFF) ? mg : mg + 8'd1;
 			if (edge_x) begin
 				n_mg = 8'd0;
 				if (rwait) begin
 					n_rwait = 1'b0;                      // first edge: start timing
+					// BMC: a frame from idle starts at a bit boundary
+					if (code == C_BMC) n_msync = 1'b1;
+				end else if (code == C_BMC) begin
+					// BMC: a whole bit between edges is a 0, two halves a 1;
+					// mmid: one half of a 1 seen. A whole bit always ends at
+					// a boundary, so after an error the phase is right again.
+					if (t_iv > long_th) begin
+						if (mmid) r_err = 1'b1;
+						else begin raw_v = 1'b0; raw_ok = 1'b1; end
+						n_mmid = 1'b0;
+					end else if (mmid) begin
+						raw_v = 1'b1; raw_ok = 1'b1; n_mmid = 1'b0;
+					end else begin
+						n_mmid = 1'b1;
+					end
 				end else if (t_iv > long_th) begin       // a whole bit: mid to mid
 					if (msync && !mmid) r_err = 1'b1;
 					else begin raw_v = x; raw_ok = 1'b1; end
@@ -681,7 +707,10 @@ always_comb if (rst_n && f_ok) begin
 	// Manchester: the first half of a bit is its complement, the second
 	// half the bit itself, so every bit has its mid-bit transition
 	if (tx_on && code == C_MAN && !ein) assert (half ? (lvl == cur) : (lvl == ~cur));
-	if (tx_on && code == C_MAN && ein) assert (!half);
+	if (tx_on && code[1] && ein) assert (!half);
+	// end-pattern slots come only after the last bit, its stuff bit included
+	assert (tph != 2'd3);
+	if (tx_on && ein) assert (tph == P_END && !spend);
 
 	// TX: never pops an empty FIFO; never stops without saying why
 	assert (!(tx_pop && tx_empty));
@@ -703,12 +732,26 @@ always_ff @(posedge clk)
 	    && half && !$past(half))
 		assert (lvl != $past(lvl));
 
+// BMC, on the line itself: a change at every bit boundary (stuff bits and
+// the first end slot, which closes the last bit, included); at mid-bit a
+// change for a 1 and none for a 0; the rest of the end pattern holds
+always_ff @(posedge clk)
+	if (rst_n && f_ok && $past(rst_n) && tx_on && $past(tx_on) && code == C_BMC
+	    && !$past(op_tx)) begin
+		if (half && !$past(half)) assert (lvl == ($past(lvl) ^ cur));
+		if (!half && $past(half)) assert (lvl != $past(lvl));
+		if (ein && $past(ein))    assert (lvl == $past(lvl));
+	end
+
 // non-vacuity (task 'cover'): each of these must be reachable
 always_ff @(posedge clk) if (rst_n && f_ok) begin
 	cover (have_bit && !is_stuff && b_tph == P_CRC && n_tph == P_END && cw == 6'd5);
 	cover (have_bit && is_stuff && smode == S_ONES);
 	cover (have_bit && is_stuff && smode == S_EQUAL);
 	cover (tx_on && code == C_MAN && half && !$past(half));
+	cover (tx_on && code == C_BMC && half && cur && !$past(half));
+	cover (tx_on && code == C_BMC && ein && !$past(ein) && endm == E_NONE);
+	cover (rx_push && code == C_BMC);
 	cover (rx_push && rsync);
 	cover (f_rx_live && raw_ok && f_rr_n > {1'b0, sn} && smode == S_EQUAL);
 	cover (t_done);

@@ -857,13 +857,15 @@ class Lane:
         n = {r: getattr(L, r) for r in self.TX_REGS}
         t_done = t_err = tx_pop = 0
         bit_v = have_bit = is_stuff = 0
-        elen = 3 if endm == I.LE_USB else 6
+        elen = 3 if endm == I.LE_USB else 1 if endm == I.LE_NONE else 6
+        half_code = code in (I.LC_MAN, I.LC_BMC)
         ei_now = ((L.ei + 1) & 7) if L.ein else 0
         b_spend, b_crc_app, b_runb, b_lvl = L.spend, L.crc_app, L.runb, L.lvl
         b_lastb, b_tph, b_nb, b_run, b_tcrc = L.lastb, L.tph, L.nb, L.run, L.tcrc
         b_tskip = L.tskip
         if op_tx:
-            b_spend, b_crc_app, b_runb, b_lvl = 0, 1 if op == I.L_TX_CRC else 0, 0, 1
+            b_spend, b_crc_app, b_runb = 0, 1 if op == I.L_TX_CRC else 0, 0
+            b_lvl = 0 if code == I.LC_BMC else 1
             b_lastb, b_tph, b_nb, b_run = 0, 0, 0, 0
             b_tcrc = crc_init & cmask
             b_tskip = (sync >> 9) & 15
@@ -871,8 +873,8 @@ class Lane:
             n.update(tx_on=1, crc_app=b_crc_app, ein=0, se0=0, half=0, spend=0, runb=0,
                      run=0, tph=0, nb=0, tcrc=b_tcrc, lvl=1, lastb=0, tfst=1)
         take = op_tx or (L.tx_on and L.tcnt == 0)
-        if take and not op_tx and code == I.LC_MAN and not L.half and not L.ein:
-            n.update(half=1, lvl=L.cur, tcnt=per1)
+        if take and not op_tx and half_code and not L.half and not L.ein:
+            n.update(half=1, lvl=(L.lvl ^ L.cur) if code == I.LC_BMC else L.cur, tcnt=per1)
         elif take:
             n.update(half=0, tcnt=per1)
             if b_spend:
@@ -915,11 +917,12 @@ class Lane:
                 if L.cleft == 1:
                     n["tph"] = 2
             else:
-                if endm == I.LE_NONE or (L.ein and ei_now == elen):
+                if (endm == I.LE_NONE and code != I.LC_BMC) or (L.ein and ei_now == elen):
                     n.update(tx_on=0, se0=0, ein=0)
                     t_done = 1
                 else:
-                    n.update(ei=ei_now, ein=1, lvl=1,
+                    lv = 1 if code != I.LC_BMC else (L.lvl if L.ein else 1 - L.lvl)
+                    n.update(ei=ei_now, ein=1, lvl=lv,
                              se0=1 if (endm == I.LE_USB and ei_now < 2) else 0)
             if have_bit:
                 if smode == I.LS_ONES:
@@ -935,6 +938,8 @@ class Lane:
                     n["lvl"] = b_lvl if bit_v else 1 - b_lvl
                 elif code == I.LC_MAN:
                     n["lvl"], n["cur"] = 1 - bit_v, bit_v
+                elif code == I.LC_BMC:
+                    n["lvl"], n["cur"] = 1 - b_lvl, bit_v
                 else:
                     n["lvl"] = bit_v
         elif L.tx_on:
@@ -963,12 +968,26 @@ class Lane:
                      rcrc=crc_init & cmask, hs=0, rskip=(sync >> 13) & 7)
             m.update(rnb=r_fnb, rsh=0, rfst=1, rph=0, rbc=0)
         elif L.rx_on:
-            if code == I.LC_MAN:
+            if half_code:
                 m["mg"] = L.mg if L.mg == 0xFF else L.mg + 1
                 if edge_x:
                     m["mg"] = 0
                     if L.rwait:
                         m["rwait"] = 0
+                        if code == I.LC_BMC:
+                            m["msync"] = 1
+                    elif code == I.LC_BMC:
+                        if t_iv > long_th:
+                            if L.mmid:
+                                r_err = 1
+                            else:
+                                raw_v, raw_ok = 0, 1
+                            m["mmid"] = 0
+                        elif L.mmid:
+                            raw_v, raw_ok = 1, 1
+                            m["mmid"] = 0
+                        else:
+                            m["mmid"] = 1
                     elif t_iv > long_th:
                         if L.msync and not L.mmid:
                             r_err = 1

@@ -118,7 +118,7 @@ localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
 // VERSION: [7:0] revision, [31:8] one bit per feature a program may check
 //   8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter,
 //   12 subroutines (START, call/return), 13 timer scale, 14 pin inversion
-localparam logic [31:0] VERSION_VALUE = 32'h0000_7F02;
+localparam logic [31:0] VERSION_VALUE = 32'h0000_FF02;
 
 //serial front
 logic [2:0]  h_s1, h_s2;            // (tdi, tms, tck)

@@ -414,7 +414,7 @@ class _Compiler:
         self.passes.append((src, dst, self.line))
 
     def parse_lane(self, toks):
-        """lane code nrz|nrzi|manchester rate <f> [stuff ones|equal <n>]
+        """lane code nrz|nrzi|manchester|bmc rate <f> [stuff ones|equal <n>]
         [order lsb|msb] [tx <pin> [<pin>]] [rx <pin>] [crc <w> poly <x>
         [init <x>] [residue <x>] [reflect] [invert]] [sync <x>]
         [end none|usb|hold] [first <n>] [check] [frame can]   (docs/lane.md)"""
@@ -441,9 +441,10 @@ class _Compiler:
             t = toks[i]
             if t == "code":
                 c = take("code")
-                codes = {"nrz": I.LC_NRZ, "nrzi": I.LC_NRZI, "manchester": I.LC_MAN}
+                codes = {"nrz": I.LC_NRZ, "nrzi": I.LC_NRZI, "manchester": I.LC_MAN,
+                         "bmc": I.LC_BMC}
                 if c not in codes:
-                    self.err("lane: code must be nrz, nrzi or manchester")
+                    self.err("lane: code must be nrz, nrzi, manchester or bmc")
                 L["code"] = codes[c]
             elif t == "rate":
                 L["rate"] = take("rate")
@@ -514,15 +515,17 @@ class _Compiler:
             i += 1
         if L["code"] is None or L["rate"] is None:
             self.err("lane: needs 'code' and 'rate'")
+        if L["code"] == I.LC_BMC and L["end"] == I.LE_USB:
+            self.err("lane: end usb drives SE0 on a pair; BMC is one wire (end none or hold)")
         t = _parse_time(L["rate"])
         if t is None:
             self.err(f"lane: cannot understand rate '{L['rate']}'")
-        slot = t / 2 if L["code"] == I.LC_MAN else t
+        slot = t / 2 if L["code"] in (I.LC_MAN, I.LC_BMC) else t
         cyc = slot * self.clock_hz
         period = round(cyc)
         if period < 2 or abs(cyc - period) > 0.01 * cyc:
             self.err(f"lane: rate {L['rate']} needs {cyc:g} cycles per "
-                     f"{'half-bit' if L['code'] == I.LC_MAN else 'bit'} at "
+                     f"{'half-bit' if L['code'] in (I.LC_MAN, I.LC_BMC) else 'bit'} at "
                      f"{self.clock_hz / 1e6:g} MHz; it must be a whole number, at least 2")
         if period > 0xFFFF:
             self.err(f"lane: rate {L['rate']} is too slow ({period} cycles per bit)")
@@ -530,11 +533,14 @@ class _Compiler:
         for p in L["tx"]:
             if p.kind == "in":
                 self.err(f"lane: '{p.name}' is an input and cannot transmit")
+            if L["code"] == I.LC_BMC and p.idle == "1":
+                self.warn(f"lane: BMC starts with a change from 0, and '{p.name}' idles "
+                          "at 1, so the first change is lost; idle it at 0")
         if L["rx"] is not None and L["rx"].kind == "out":
             self.err(f"lane: '{L['rx'].name}' is a dedicated output and cannot receive")
         self.lane = L
         self.timing.append(f"lane rate {L['rate']} -> {period} cycles per "
-                           f"{'half-bit' if L['code'] == I.LC_MAN else 'bit'}")
+                           f"{'half-bit' if L['code'] in (I.LC_MAN, I.LC_BMC) else 'bit'}")
 
     def parse_pin(self, name, kind, idx, opts):
         if name in self.pins:

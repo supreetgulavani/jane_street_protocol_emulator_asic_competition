@@ -300,6 +300,25 @@ def test_lane_line_and_ops():
 
 
 
+def test_lane_bmc():
+    """Biphase mark: a half-bit slot like Manchester; one wire, so no SE0
+    end; a TX pin idling at 1 would hide the first change."""
+    hdr = "clock 60MHz\npin cc = uio[2] idle 0\npin hi = uio[3] idle 1\n"
+    img = compile_text(hdr + "lane code bmc rate 300kHz tx cc rx cc end hold\n"
+                       "state S:\n  on host_go: lane tx\n")
+    w = dict(img.lane_writes)
+    assert w[I.CSR_LANE_BIT] == 100                                  # half of 200 cycles
+    assert w[I.CSR_LANE_CFG] & 3 == I.LC_BMC
+    assert img.warnings == []
+    assert any("per half-bit" in t for t in img.timing)
+    bad("lane code bmc rate 1MHz tx cc end usb\nstate S:\n  on a rise: lane tx\n",
+        r"BMC is one wire", header=hdr + "pin a = in[0]\n")
+    img = compile_text(hdr + "lane code bmc rate 1MHz tx hi\nstate S:\n  on host_go: lane tx\n")
+    assert any("BMC starts with a change from 0" in t for t in img.warnings)
+    bad("lane code fm0 rate 1MHz tx cc\nstate S:\n  on host_go: lane tx\n",
+        r"nrz, nrzi, manchester or bmc", header=hdr)
+
+
 def test_lane_slots():
     """'lane tx from S' / 'lane rx into S': the lane op and 'ptr = S' in one
     rule; a slot constant is {len[4:0], addr[10:0]}."""

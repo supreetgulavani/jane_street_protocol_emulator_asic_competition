@@ -219,7 +219,7 @@ last. `store_rx_last` tags a received byte the same way for the host.
 | 14 | FILTER | [12:0] glitch filter on, per input pin (0..7 uio, 8..12 in) |
 | 29 | START | [5:0] the state init starts from; read: [13:8] the link register |
 | 30 | PASS | two pin-to-pin routes, `docs/compiler.md` |
-| 31 | VERSION | read only: [7:0] revision (2), [31:8] features: 8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter, 12 subroutines, 13 timer scale, 14 pin inversion |
+| 31 | VERSION | read only: [7:0] revision (2), [31:8] features: 8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter, 12 subroutines, 13 timer scale, 14 pin inversion, 15 BMC line code |
 | 32 | TIMER_SCALE | [3:0] timer A, [7:4] timer B, [11:8] measure: shift 0 to 15 |
 | 33 | PIN_INV | [12:0] input inverted before the synchronizer, [28:16] push-pull output inverted at the pad (not open-drain channels). For inverted lines (RS-232 levels through one transistor, active-low sensors, the other Manchester convention) without a program change |
 

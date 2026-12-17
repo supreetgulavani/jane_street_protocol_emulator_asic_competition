@@ -8,10 +8,11 @@ zlib and against a CRC written here. Lockstep with the reference model is on,
 as everywhere.
 """
 
+import random
 import zlib
 
 import cocotb
-from cocotb.triggers import RisingEdge
+from cocotb.triggers import ClockCycles, RisingEdge
 
 from bench import Bench
 from models.util import lsb_bits
@@ -209,3 +210,121 @@ async def lane_can_style_frame(dut):
             bits.append(v)
         i += 60
     assert bits == msb_bits(data) + [(c >> (14 - k)) & 1 for k in range(15)]
+
+
+# ------------------------------------------------------ biphase mark (BMC)
+def bmc_halves(bits, lvl=0):
+    """Half-bit levels of BMC from line level lvl: the line changes at every
+    bit boundary and, for a 1, at mid-bit; one more change closes the last
+    bit."""
+    out = []
+    for b in bits:
+        lvl ^= 1
+        out.append(lvl)
+        if b:
+            lvl ^= 1
+        out.append(lvl)
+    return out + [lvl ^ 1]
+
+
+def bmc_decode(line, n_bits, half):
+    """Independent decoder: from the first change, a whole bit between
+    changes is a 0, two halves a 1. Every gap must be exactly half or whole."""
+    e = [i for i in range(1, len(line)) if line[i] != line[i - 1]]
+    bits, k = [], 0
+    while len(bits) < n_bits:
+        gap = e[k + 1] - e[k]
+        if gap == 2 * half:
+            bits.append(0)
+            k += 1
+        else:
+            assert gap == half and e[k + 2] - e[k + 1] == half, \
+                f"BMC gap {gap} at cycle {e[k]}: must be {half} or {2 * half}"
+            bits.append(1)
+            k += 2
+    return bits
+
+
+BMC = """
+clock 60MHz
+pin cc = uio[2] idle 0
+lane code bmc rate 1MHz order lsb tx cc rx cc crc 32 poly 0xEDB88320 init 0xFFFFFFFF residue 0xDEBB20E3 reflect invert sync 0xD5 skip 3 0 end none
+state IDLE:
+  on host_go: lane rx -> GO
+state GO:
+  on always: lane tx_crc -> RX
+state RX:
+  on lane end: -> CHECK
+state CHECK:
+  on crc ok: event -> IDLE
+  on crc bad: error; event -> IDLE
+"""
+
+
+@cocotb.test()
+async def lane_bmc_frame(dut):
+    """Biphase mark at 30 cycles per half-bit (1 Mbit/s), as USB-PD and
+    S/PDIF use: preamble, sync hunt, CRC32 appended, no end pattern (the
+    lane still sends the change that closes the last bit), receiver ends on
+    line idle. Data with runs of 0s and 1s."""
+    payload = [0x00, 0xFF, 0xA5, 0x3C]
+    head = [0x55, 0x55, 0xD5]
+    b, box = await run(dut, BMC, head + payload)
+    fcs = zlib.crc32(bytes(payload))
+    want = payload + list(fcs.to_bytes(4, "little"))
+    got = await b.rx_drain()
+    assert got == want, f"lane RX got {[hex(x) for x in got]}, want {[hex(x) for x in want]}"
+    assert b.error == 0 and await b.errors() == 0, "CRC check on receive failed"
+
+    cc = [(line >> 2) & 1 for _, line in box]
+    n_bits = 8 * (len(head) + len(payload) + 4)
+    bits = bmc_decode(cc, n_bits, 30)
+    assert to_bytes_lsb(bits) == head + want, f"wire decode {[hex(x) for x in to_bytes_lsb(bits)]}"
+
+
+BMC_RX = """
+clock 60MHz
+pin rd = in[0]
+lane code bmc rate 1MHz order lsb rx rd sync 0xD5
+state IDLE:
+  on host_go: lane rx -> RX
+state RX:
+  on lane error: error -> RX
+  on lane end: event -> IDLE
+"""
+
+
+async def drive_halves(b, halves, half, rng):
+    for lv in halves:
+        b.set_in(0, lv)
+        await ClockCycles(b.dut.clk, half + rng.randint(-8, 8))
+
+
+@cocotb.test()
+async def lane_bmc_receive_with_jitter(dut):
+    """BMC from outside with every half-bit 22 to 38 cycles (nominal 30):
+    the receiver classifies gaps, so it decodes the frame. A second frame
+    with one violation (half a 1, then a whole bit) is reported as an
+    error, and the receiver finds the phase again at the next whole bit."""
+    rng = random.Random(7)
+    data = [0x12, 0x00, 0xFF, 0xC9]
+    b = Bench(dut)
+    await b.start()
+    await b.load(compile_text(BMC_RX))
+    await b.go()
+    await b.cycles_wait(10)
+    await drive_halves(b, bmc_halves(lsb_bits([0x55, 0xD5] + data)), 30, rng)
+    await b.wait_evt(timeout=2000)
+    got = await b.rx_drain()
+    assert got == data, f"lane RX got {[hex(x) for x in got]}, want {[hex(x) for x in data]}"
+    assert b.error == 0, "a clean jittered frame must not report an error"
+
+    await b.go()
+    await b.cycles_wait(10)
+    h = bmc_halves(lsb_bits([0x55, 0xD5, 0x00]))[:-1]
+    lv = h[-1] ^ 1
+    h += [lv, lv ^ 1, lv ^ 1, lv]                # half a 1, a whole bit, a change
+    h += bmc_halves([0] * 8 + lsb_bits([0x77]), lv)
+    await drive_halves(b, h, 30, rng)
+    await b.wait_evt(timeout=2000)
+    assert b.error == 1, "a BMC violation must raise lane error"

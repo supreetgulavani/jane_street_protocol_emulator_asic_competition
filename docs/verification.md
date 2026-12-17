@@ -256,8 +256,8 @@ in `formal/README.md`. Run 8 Dec 2026, Yices 2.8.0.
 | Task | Result | Time |
 |---|---|---|
 | `prove` (k-induction, depth 4) | **pass** | 12 s |
-| `cover` (non-vacuity) | all 8 cover points reached from reset: a CRC-5 sent to its last bit, a stuff bit after N ones and after N equal bits, a Manchester mid-bit, a received byte after sync, a received stuffing error, TX done, TX underrun | 1 s, steps 3 to 8 |
-| `make mutate ONLY=L` (10 lane bugs + 1 control) | every bug caught with a failing trace from reset; the control passes | 54 s |
+| `cover` (non-vacuity) | all 11 cover points reached from reset: a CRC-5 sent to its last bit, a stuff bit after N ones and after N equal bits, a Manchester mid-bit, a BMC mid-bit change for a 1, the BMC closing change with no end pattern, a BMC byte received, a received byte after sync, a received stuffing error, TX done, TX underrun | 1 s, steps 3 to 8 |
+| `make mutate ONLY=L` (13 lane bugs + 1 control) | every bug caught with a failing trace from reset; the control passes | 54 s |
 
 | Mutation | Caught by | Trace from reset |
 |---|---|---|
@@ -271,6 +271,9 @@ in `formal/README.md`. Run 8 Dec 2026, Yices 2.8.0.
 | L8 Manchester halves not complemented | Manchester mid-bit | step 3 |
 | L9 TX underrun stops silently | no silent TX stop | step 3 |
 | L10 RX byte still pushed in the cycle of `rx_stop` | no RX push after a stop | step 4 |
+| L11 BMC 0 changes at mid-bit | BMC mid-bit | step 5 |
+| L12 BMC no change at the bit boundary | BMC bit boundary | step 6 |
+| L13 BMC last bit not closed | BMC bit boundary (closing change) | step 6 |
 | L0 no change (control) | not caught, correctly | (proof passes) |
 
 The reference CRC is written bit by bit from the textbook LFSR, with a
