@@ -23,3 +23,8 @@ fpga/sim/sim_build/
 fpga/sim/results.xml
 fpga/sim/__pycache__/
 test/random_summary.txt
+
+# working notes, kept local only
+docs/agenda.md
+docs/area.md
+docs/glossary.md
