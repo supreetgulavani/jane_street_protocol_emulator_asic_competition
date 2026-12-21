@@ -1,13 +1,11 @@
-"""############################################################
-# Filename: model.py
-# Description: 	Cycle-accurate reference model of the REFLEX engine
-# 
-# - executes the encoded binary not .rfx
-#
-#
-# Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-# Revision Date: 11/30/2026
-############################################################"""
+"""Cycle-accurate reference model of the REFLEX engine.
+
+It runs the encoded rule words, not the .rfx source: the model and the RTL
+decode the same words independently, and the tests compare them every cycle.
+
+Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
+Last change: 12/17/2026
+"""
 
 from . import isa as I
 

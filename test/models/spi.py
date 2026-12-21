@@ -42,7 +42,6 @@ class SpiTargetModel:
                         nbits, cur = 0, 0
                         idx += 1
                         out = self.reply[idx] if idx < len(self.reply) else 0xFF
-                        out_ready = True
                     else:
                         out = (out << 1) & 0xFF
                 else:

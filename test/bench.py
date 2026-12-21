@@ -272,7 +272,7 @@ def program(name, consts=None, subs=()):
     return compile_text(src, name)
 
 
-def swap_edges(src_name):
+def swap_edges():
     """Substitutions that swap 'sclk rise' and 'sclk fall'."""
     return (("sclk rise", "sclk @@"), ("sclk fall", "sclk rise"), ("sclk @@", "sclk fall"))
 

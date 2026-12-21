@@ -69,6 +69,8 @@ async def i2c_controller_clock_stretch(dut):
 
 @cocotb.test()
 async def i2c_controller_read_100k(dut):
+    """Standard mode: the engine reads three bytes from the target model, one
+    START and one STOP, every timing limit checked."""
     rd = [0x12, 0x80, 0xFE]
     b, tgt, chk = await ctrl_setup(dut, "i2c_ctrl_read.rfx", False, read_data=rd)
     await b.tx_push((ADDR << 1) | 1, 0, 0, 0)      # address + one byte per read
@@ -83,6 +85,7 @@ async def i2c_controller_read_100k(dut):
 
 @cocotb.test()
 async def i2c_controller_read_400k(dut):
+    """Fast mode (400 kHz): the same read of two bytes."""
     rd = [0xC3, 0x01]
     b, tgt, chk = await ctrl_setup(dut, "i2c_ctrl_read.rfx", True, read_data=rd)
     await b.tx_push((ADDR << 1) | 1, 0, 0)

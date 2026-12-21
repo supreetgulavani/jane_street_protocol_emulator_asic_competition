@@ -16,7 +16,7 @@ from cocotb.triggers import ClockCycles, RisingEdge
 
 from bench import Bench
 from models.util import lsb_bits
-from reflex_c import compile_text, isa as I
+from reflex_c import compile_text
 
 
 def crc_refl(bits, poly, init, w):

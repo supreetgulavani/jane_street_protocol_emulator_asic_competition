@@ -1,0 +1,27 @@
+# Wiegand card-reader input (SIA AC-01, the 26-bit format).
+# Written from the specification, not from the RTL. Two lines, D0 and D1,
+# idle high; the reader sends each bit as a low pulse (20 to 100 us) on D0
+# for a 0 or on D1 for a 1, 200 us to 20 ms apart, MSB first. The 26-bit
+# format: even parity, 8-bit facility code, 16-bit card number, odd parity.
+# The frame ends when no pulse comes for longer than the longest bit
+# interval (25 ms here; timer A is scaled for it).
+# Bytes go to the RX FIFO as they fill, MSB first: bits 1-8, 9-16, 17-24;
+# at the end of the frame the shift register is stored once more, tagged
+# last, with the last 26 - 24 = 2 bits in its low bits. The host checks
+# the parity bits (the rules cannot add). EVT at the end of a frame.
+
+clock 60MHz
+bitorder msb
+const GAP = 25ms
+
+pin d0 = in[0]
+pin d1 = in[1]
+
+state IDLE:
+  on always: cnt = 8 -> BITS
+state BITS:
+  on d0 fall: shift 0; cnt--; timer A = GAP -> BITS | cnt==0 -> BYTE
+  on d1 fall: shift 1; cnt--; timer A = GAP -> BITS | cnt==0 -> BYTE
+  on timer A: store_rx_last; event -> IDLE
+state BYTE:
+  on always: store_rx; cnt = 8 -> BITS

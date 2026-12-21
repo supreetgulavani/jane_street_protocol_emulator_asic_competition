@@ -78,6 +78,9 @@ async def pin_noise(b, dut, rnd, stop):
 
 
 async def one_seed(dut, seed, cycles):
+    """Load one random program and run it for `cycles` under random pin noise
+    and host traffic. The bench compares the RTL with the model every cycle.
+    Returns (rule firings, distinct rules that fired)."""
     rnd = random.Random(seed)
     b = Bench(dut)
     b.record_fired = True
@@ -125,6 +128,9 @@ async def one_seed(dut, seed, cycles):
 
 @cocotb.test()
 async def random_programs_lockstep(dut):
+    """Random programs in lockstep with the reference model; the seed count,
+    length and first seed come from REFLEX_SEEDS, REFLEX_RANDOM_CYCLES and
+    REFLEX_SEED_BASE (`make random` sets them)."""
     seeds = int(os.environ.get("REFLEX_SEEDS", "6"))
     cycles = int(os.environ.get("REFLEX_RANDOM_CYCLES", "12000"))
     base = int(os.environ.get("REFLEX_SEED_BASE", "1000"))

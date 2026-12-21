@@ -1,0 +1,33 @@
+# WS2812 / NeoPixel LED strip driver (WorldSemi WS2812B datasheet).
+# Written from the datasheet, not from the RTL. One wire, 800 kbit/s: every
+# bit starts high; a 0 falls after T0H = 0.4 us, a 1 after T1H = 0.8 us; the
+# bit lasts 1.25 us. Bytes go MSB first (green, red, blue per LED). A low of
+# more than 50 us latches the colours (RESET).
+# One timer counts the three edges of each bit with `+=`, so nothing drifts:
+# at 0 the line goes high, at 0.4 us it takes the bit's value, at 0.8 us it
+# goes low.
+# Host: push 3 bytes per LED into the TX FIFO, faster than one per 10 us
+# (a CSR write takes about 5 us; streaming is faster). EVT once the strip
+# has latched.
+
+clock 60MHz
+bitorder msb
+const T0H   = 400ns          # also the step from 0.4 us to 0.8 us
+const TREST = 450ns          # 0.8 us to the end of the bit (1.25 us)
+const RESET = 60us
+
+pin din = out[0] idle 0
+
+state IDLE:
+  on tx_ready: load_tx; cnt = 8; drive din 1; timer A = T0H -> VALUE
+state HIGH:                  # a bit starts
+  on timer A: drive din 1; timer A += T0H -> VALUE
+state VALUE:                 # 0.4 us: a 0 falls here, a 1 stays high
+  on timer A: drive din data; timer A += T0H -> LOW
+state LOW:                   # 0.8 us: every bit is low from here
+  on timer A: drive din 0; shift 0; cnt--; timer A += TREST -> HIGH | cnt==0 -> NEXT
+state NEXT:                  # the next byte, or the latch
+  on timer A if tx_ready: load_tx; cnt = 8; drive din 1; timer A += T0H -> VALUE
+  on timer A: timer A = RESET -> LATCH
+state LATCH:
+  on timer A: event -> IDLE

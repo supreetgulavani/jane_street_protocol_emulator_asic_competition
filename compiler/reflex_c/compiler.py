@@ -1,13 +1,10 @@
-"""############################################################
-# Filename: compiler.py
-# Description: 	.rfx rule program -> checked, encoded image
-# 
-# - Stages: parse -> check -> encode -> emit
-#
-#
-# Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-# Revision Date: 11/30/2026
-############################################################"""
+"""Compiles a .rfx rule program into a checked, encoded image.
+
+Stages: parse, check (timing and resource limits), encode, emit.
+
+Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
+Last change: 12/17/2026
+"""
 
 import json
 import re
@@ -171,6 +168,7 @@ class Image:
         }, indent=2) + "\n"
 
     def listing(self):
+        """The human-readable .lst: every rule with its address, word and timing."""
         T = 1e9 / self.clock_hz
         L = [f"REFLEX listing for {self.source}",
              f"clock {self.clock_hz / 1e6:g} MHz ({T:g} ns per cycle), "
@@ -209,6 +207,7 @@ class Image:
         return "\n".join(L) + "\n"
 
     def write_all(self, outdir, stem=None):
+        """Write .hex, .bin, .pdl, .lst and .json for this image into outdir."""
         outdir = Path(outdir)
         outdir.mkdir(parents=True, exist_ok=True)
         stem = stem or Path(self.source).stem
@@ -543,6 +542,8 @@ class _Compiler:
                            f"{'half-bit' if L['code'] in (I.LC_MAN, I.LC_BMC) else 'bit'}")
 
     def parse_pin(self, name, kind, idx, opts):
+        """pin <name> = in|out|uio[<n>] [push-pull|open-drain] [idle 0|1|z]
+        [filter] [invert]"""
         if name in self.pins:
             self.err(f"pin '{name}' defined twice")
         idx = int(idx)
@@ -588,6 +589,7 @@ class _Compiler:
 
     # rules
     def parse_rule(self, s, state):
+        """on <trigger> [if <cond>]: <action>; ... [-> <next> [| <alt>]]"""
         r = Rule(self.line, s)
         if ":" not in s:
             self.err("rule needs ':' after the trigger")
@@ -716,6 +718,8 @@ class _Compiler:
         return (I.T_A_MEAS if t == "A" else I.T_B_MEAS) + mk[src]
 
     def parse_trigger(self, t, r):
+        """The event after 'on': a pin edge or level, a timer, a FIFO or lane
+        event, host_go, always."""
         f = r.f
         lv = {"rise": I.EVT_RISE, "fall": I.EVT_FALL, "high": I.EVT_HIGH, "low": I.EVT_LOW}
         simple = {
@@ -750,6 +754,8 @@ class _Compiler:
         self.err(f"cannot understand trigger '{t}'")
 
     def parse_cond(self, c, r):
+        """The condition after 'if': a pin level, cnt==0, match, tx_ready, or a
+        timer state (A elapsed, B elapsed, A running)."""
         f = r.f
         key = c.replace(" ", "")
         tc = {"Aelapsed": I.TC_A_ELAPSED, "timerAelapsed": I.TC_A_ELAPSED,
@@ -779,6 +785,8 @@ class _Compiler:
         f["qual_en"], f["qual_src"], f["qual_lvl"] = 1, src, lvl
 
     def parse_transition(self, trans, r, state):
+        """After '->': the next state and an optional '| <alt>' branch target;
+        for a call, 'CONT else CONT2' names where 'return' and 'return2' go."""
         f = r.f
         parts = trans.split("|", 1)
         r.next_name = parts[0].strip()
@@ -814,6 +822,8 @@ class _Compiler:
             f["f_alt_only"] = 1
 
     def parse_action(self, a, r, pins_used, smp, consts, tmr):
+        """One action of a rule; checks that it fits beside the rule's other
+        actions (2 pins, one data op, one counter op, one timer op)."""
         f = r.f
 
         def out_pin(name):
@@ -961,7 +971,7 @@ class _Compiler:
                 r.timer_load = t
             return
         if m := re.fullmatch(r"stop\s+([AB])", a):
-            if t_ := tmr.get(m.group(1)):
+            if tmr.get(m.group(1)):
                 self.err(f"timer {m.group(1)} is both set and stopped")
             tmr[m.group(1)] = ("stop", "")
             return
@@ -1176,6 +1186,8 @@ class _Compiler:
         self.tscale = shifts["A"] | (shifts["B"] << 4) | (self.scale["measure"] << 8)
 
     def check(self):
+        """Whole-program checks after parsing: resources, reachability, timer
+        scales and every declared deadline and gap."""
         self.apply_timer_scale()
         T_ns = 1e9 / self.clock_hz
         names = {st.name: i for i, st in enumerate(self.states)}
@@ -1292,13 +1304,13 @@ class _Compiler:
                         self.err("a deadline needs a pin edge trigger (rise or fall)",
                                  r.line)
                     continue
-                worst, path, worst_busy, worst_gc = 0, "engine armed", 0, 1
+                worst, path, worst_busy = 0, "engine armed", 0
                 for (pn, pk, pl, busy) in preds[st.name]:
                     g = r.gap if busy == I.BUSY_STAY else r.entry_gap
                     gc = int(g * self.clock_hz + 1e-9) if g is not None else 1
                     wait = max(0, busy + 1 - gc)
                     if wait > worst:
-                        worst, worst_busy, worst_gc = wait, busy, gc
+                        worst, worst_busy = wait, busy
                         kind = ("rule fetch" if busy == I.BUSY_MOVE else "previous rule")
                         path = (f"after {pn} rule {pk} (line {pl}): {kind} keeps the "
                                 f"engine busy {busy} cycles"
@@ -1331,6 +1343,8 @@ class _Compiler:
 
     # encode
     def encode(self):
+        """Pack the checked program into rule words, constants and register
+        writes: the Image."""
         img = Image()
         img.source = self.source
         img.clock_hz = self.clock_hz

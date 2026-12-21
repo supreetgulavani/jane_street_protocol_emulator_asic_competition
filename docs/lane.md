@@ -1,24 +1,23 @@
-# Serial lane: design proposal (review item 9, revised)
+# Serial lane
 
-**Status: lane core built and tested (2 Dec 2026)**: `src/reflex_lane.sv`, the
-reference model, the compiler's `lane` line, and `test/test_lane.py` (USB-,
-Ethernet- and CAN-style frames, loopback plus independent decoders). Since
-built: rule-chosen frame-buffer slots, subroutines (the link register) and
-pass-through (`docs/compiler.md`). The USB device is built (7 Dec 2026,
-`programs/usb_device.rfx`, see below), and 10BASE-T (7 Dec 2026,
-`programs/eth_10baset.rfx`, see below): every stretch goal is now a program.
+The lane is a bit-serial transmitter and receiver beside the rule engine
+(`src/reflex_lane.sv`), with a 2 KB frame buffer (`src/reflex_frame.sv`).
+Both are mirrored cycle for cycle in the reference model, configured by the
+compiler's `lane` line, and tested in `test/test_lane.py` and
+`test/test_frame.py` (loopback plus decoders written from the standards).
+Low-speed USB (`programs/usb_device.rfx`) and 10BASE-T
+(`programs/eth_10baset.rfx`) are programs that use it.
 
-**Frame buffer built (3 Dec 2026):** `src/reflex_frame.sv`, 2 KB, a second
-`RM_IHPSG13_1P_256x64_c2_bm_bist` (instance `u_core.u_frame.u_sram`): a byte write
-uses the macro's bit mask, a read picks the byte from the 64-bit word. With the
-model, compiler ops and `test/test_frame.py` (host access with wrap-around, rule
-ops, and a minimum-size Ethernet frame from buffer to buffer). A 1 KB 1024x8
-macro was tried first; its harden shorted VPWR to VGND, which was blamed on the
-macro, but the cause was the placement: the gap between the two macros was
-narrower than one stripe pitch (see `docs/hardening.md`). The 256x64 stays, as
-it holds full Ethernet frames. Against the 1024x8 it costs 43,762 um2 more (3.6% of the tile) and about
-3x the energy per access (49.6 / 63.4 pJ read / write against 15.6 / 19.9),
-about 0.1 mW for Ethernet at full rate both ways, and holds full 1518-byte frames.
+The frame buffer is a second `RM_IHPSG13_1P_256x64_c2_bm_bist` (instance
+`u_core.u_frame.u_sram`): a byte write uses the macro's bit mask, a read
+picks the byte from the 64-bit word. A 1 KB 1024x8 macro was tried first.
+Its harden shorted VPWR to VGND; the macro was blamed, but the cause was
+the placement: the gap between the two macros was narrower than one stripe
+pitch (see `docs/hardening.md`). The 256x64 stayed because it holds a full
+1518-byte Ethernet frame. Against the 1024x8 it costs 43,762 um2 more (3.6%
+of the tile) and about 3x the energy per access (49.6 / 63.4 pJ read /
+write against 15.6 / 19.9), about 0.1 mW for Ethernet at full rate both
+ways.
 
 ## Why
 
@@ -37,22 +36,19 @@ lane does *every bit*.
 | CAN 2.0A | up to 1 Mbit/s | NRZ, open drain | complement after 5 equal bits | CRC15, MSB first | up to 8 data bytes |
 | USB-PD, S/PDIF-like | 300 kbit/s (USB-PD): half-bit 100 cycles | biphase mark (BMC), one wire | none | CRC32 (USB-PD) | (USB-PD's 4b5b symbols are the program's job) |
 
-## Decisions this proposal needs
+## Decisions
 
-1. **Clock 60 MHz** (switched 3 Dec 2026). The organizers allow it.
-   10BASE-T's half-bit is 2.5 cycles at 50 MHz, which no counter can make; at
-   60 MHz it is 3. The harden with both SRAMs had 4.97 ns of slow-corner setup
-   slack at 20 ns, so 16.67 ns leaves about 1.6 ns. Programs say
-   `clock 60MHz`; the compiler converts every time.
-2. **A second SRAM macro** (built as a second 256x64, 2 KB; see Status) as the lane's frame buffer, in the empty right half of
-   the tile. Ethernet runs at 1.25 MB/s, more than the host link (about
-   0.75 MB/s streaming) and much more than an 8-byte FIFO can absorb, so a
-   frame is staged in memory: the host writes it beforehand, the lane sends
-   it; the lane receives into it, the host reads it afterwards. 1 KB holds
-   every frame up to 1024 bytes (ARP, ICMP echo, small UDP), not a full
-   1518-byte frame. Same macro family (c2) as the rule memory, so the power
-   scheme should carry over; the 13 Dec smoke harden checks it.
-3. **Wide fetch (item 8) is dropped** to make time.
+1. **Clock 60 MHz** (3 Dec 2026; the organizers allow it). 10BASE-T's
+   half-bit is 2.5 cycles at 50 MHz, which no counter can make; at 60 MHz
+   it is 3. Programs say `clock 60MHz`, and the compiler converts every
+   time to cycles.
+2. **A second SRAM macro as the frame buffer**, in the otherwise empty
+   right half of the tile. Ethernet runs at 1.25 MB/s, more than the host
+   link (about 0.75 MB/s streaming) and much more than an 8-byte FIFO can
+   absorb, so a frame is staged in memory: the host writes it beforehand
+   and the lane sends it, or the lane receives into it and the host reads
+   it afterwards.
+3. **No wide rule fetch**: dropped to make time.
 
 ## Block
 
@@ -89,7 +85,7 @@ lane does *every bit*.
   most 255 cycles (60 MHz: down to about 120 kbit/s). Removes stuff bits, assembles
   bytes into the RX FIFO or the frame buffer, keeps the CRC, flags a stuffing
   error, and counts bytes.
-- **CRC:** one bit-serial LFSR, width 5 to 32, polynomial, initial value,
+- **CRC:** one bit-serial LFSR, width 1 to 32, polynomial, initial value,
   bit order and output inversion set by the host. Covers CRC5, CRC15, CRC16,
   CRC32. RX checks the residue.
 
@@ -99,9 +95,9 @@ The 6 rule bits freed by the re-encoding (57:52) become:
 
 | Bits | Field | Values |
 |---|---|---|
-| 54:52 | `lane_op` | **built:** 0 none, 1 TX (`lane tx`), 2 TX with CRC appended (`lane tx_crc`), 3 abort (`lane abort`), 4 RX (`lane rx`), 5 RX stop (`lane rx_stop`), 6 CRC reset (`crc reset`), 7 free (pass-through needed no encoding: it is the PASS register) |
-| 56:55 | `mem_op` | **built:** 0 none, 1 `ptr = <const>`, 2 `load_mem` (sr ← mem[ptr++], visible from the next cycle; no other data op in that rule), 3 `store_mem` (mem[ptr++] ← sr after this rule's data op) |
-| 57 | `link` | **built:** subroutine call / return (item 10, `docs/compiler.md`) |
+| 54:52 | `lane_op` | 0 none, 1 TX (`lane tx`), 2 TX with CRC appended (`lane tx_crc`), 3 abort (`lane abort`), 4 RX (`lane rx`), 5 RX stop (`lane rx_stop`), 6 CRC reset (`crc reset`), 7 free (pass-through needed no encoding: it is the PASS register) |
+| 56:55 | `mem_op` | 0 none, 1 `ptr = <const>`, 2 `load_mem` (sr ← mem[ptr++], visible from the next cycle; no other data op in that rule), 3 `store_mem` (mem[ptr++] ← sr after this rule's data op) |
+| 57 | `link` | subroutine call and return (`docs/compiler.md`) |
 
 **Slots chosen by the rule.** `lane tx from S`, `lane tx_crc from S` and
 `lane rx into S` are the lane op and `ptr = S` in one rule (no new encoding).
@@ -254,12 +250,3 @@ port user per cycle, the rule never waits, RX and TX bytes neither lost nor
 invented and in address order, `last` on the final byte only, every host
 request served within 6 cycles. Results and the mutants are in
 `docs/verification.md`.
-
-## Plan
-
-| When | What |
-|---|---|
-| 2 to 6 Dec | lane core (timer, shift, line code, stuffing, CRC), FIFO source; model; loopback tests |
-| 7 to 13 Dec | frame buffer macro; 60 MHz; 10BASE-T TX, link pulses, RX; smoke harden with both macros at 13 Dec |
-| 14 to 22 Dec | USB low-speed device (enumeration against a host model); pass-through (item 12); link register (item 10). **RTL freeze 22 Dec** |
-| after the freeze | JTAG, SWD, PS/2, CAN programs; FPGA (Nexys A7-100T); write-up |

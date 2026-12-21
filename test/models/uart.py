@@ -2,7 +2,7 @@
 REFLEX programs: a receiver that decodes a line and a transmitter that drives
 one. Timing comes from the nominal baud rate in nanoseconds."""
 
-from cocotb.triggers import Timer, FallingEdge, First
+from cocotb.triggers import Timer
 
 
 def bit_ns(baud):

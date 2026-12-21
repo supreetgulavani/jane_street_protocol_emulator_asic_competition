@@ -89,6 +89,8 @@ async def uart_rx_tolerates_3_percent(dut):
 
 @cocotb.test()
 async def uart_rx_framing_error(dut):
+    """A byte with a missing stop bit raises ERROR (a rule error) and is not
+    stored; after the flags are cleared, a good byte is received."""
     b = Bench(dut)
     b.set_in(0, 1)
     await b.start()

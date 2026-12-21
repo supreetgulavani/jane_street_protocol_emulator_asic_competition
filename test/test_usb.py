@@ -183,6 +183,8 @@ async def setup(dut, gap_bits=4):
 
 
 async def enumerate_keyboard(host, fw):
+    """The host model enumerates the device as a PC would: descriptors,
+    SET_ADDRESS, SET_CONFIGURATION, SET_IDLE, the HID report descriptor."""
     got = await host.control_in(0, req(0x80, 0x06, 0x0100, 0, 64))
     assert got == DEVICE, f"device descriptor {got}"
     await host.control_out(0, req(0x00, 0x05, 7))                  # SET_ADDRESS 7

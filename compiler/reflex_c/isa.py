@@ -1,13 +1,11 @@
-"""############################################################
-# Filename: isa.py
-# Description: 	rule-word layout and machine constants
-# 
-# - RTL has its own decode in src/reflex_rules.sv
-#
-#
-# Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-# Revision Date: 11/30/2026
-############################################################"""
+"""Rule-word layout and machine constants, shared by the compiler and the model.
+
+The RTL decodes the same fields on its own: triggers in src/reflex_rules.sv,
+actions in src/reflex_core.sv.
+
+Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
+Last change: 12/17/2026
+"""
 
 N_STATES = 64
 RULES_PER_STATE = 4

@@ -1,11 +1,10 @@
 /**************************************************************
 * Filename: reflex_rules.sv
-* Description: 	hold current state’s 4 rules, check all in parallel 
-*				every cycle, lowest-index priority
-* 
+* Description: holds the current state's 4 rules and checks all
+*              of them every cycle; the lowest index wins
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/05/2026
 **************************************************************/
 
 `default_nettype none

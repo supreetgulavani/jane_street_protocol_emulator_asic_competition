@@ -1,0 +1,33 @@
+# DMX512 transmitter (ANSI E1.11), the stage-lighting bus.
+# Written from the standard, not from the RTL. A packet: BREAK (low, at
+# least 88 us; 100 us here), MARK AFTER BREAK (high, at least 8 us; 12 us
+# here), then the start code and up to 512 slots, each an 8N2 frame at
+# 250 kbit/s (LSB first, two stop bits). Idle time between slots is
+# allowed, so a slow host only stretches the packet.
+# Host: push the start code (0x00 for dimmer data) and the slot values, the
+# last one tagged last. EVT when the packet is out.
+
+clock 60MHz
+bitorder lsb
+const BIT   = 250000 baud
+const STOP2 = 250000 baud * 2
+const BREAK = 100us
+const MAB   = 12us
+
+pin tx = out[0] idle 1
+
+state IDLE:
+  on tx_ready: drive tx 0; timer A = BREAK -> MAB
+state MAB:
+  on timer A: drive tx 1; timer A = MAB -> SLOT
+state SLOT:                      # start bit, once the line has had its mark time
+  on tx_ready if A elapsed: load_tx; cnt = 8; drive tx 0; timer A = BIT -> DATA
+state DATA:
+  on timer A: drive tx data; shift 1; cnt--; timer A = BIT -> DATA | cnt==0 -> STOP
+state STOP:
+  on timer A: drive tx 1; timer A = STOP2 -> MORE
+state MORE:
+  on tx_last: -> END
+  on tx_more: -> SLOT
+state END:
+  on timer A: event -> IDLE

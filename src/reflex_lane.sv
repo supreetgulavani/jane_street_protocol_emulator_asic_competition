@@ -3,14 +3,14 @@
 * Description: serial lane: a bit-serial transmitter and receiver
 *              beside the rule engine. The rules decide what and
 *              when; the lane does every bit: bit timing, line code
-*              (NRZ, NRZI, Manchester, biphase mark), bit stuffing, CRC (5 to 32
-*              bits), sync-byte hunt and end-of-frame patterns.
-*              See docs/lane.md. The reference model
-*              (compiler/reflex_c/model.py) mirrors this cycle for
+*              (NRZ, NRZI, Manchester, biphase mark), bit stuffing,
+*              CRC (1 to 32 bits), sync-byte hunt and end-of-frame
+*              patterns. See docs/lane.md. The reference model
+*              (compiler/reflex_c/model.py) mirrors it cycle for
 *              cycle.
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/12/2026
+* Revision Date: 12/17/2026
 **************************************************************/
 
 `default_nettype none

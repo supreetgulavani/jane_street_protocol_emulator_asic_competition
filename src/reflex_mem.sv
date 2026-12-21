@@ -1,10 +1,10 @@
 /**************************************************************
 * Filename: reflex_mem.sv
-* Description: 256 x 64 rule memory: sim model or IHP SRAM macro
-* 
+* Description: 256 x 64 rule memory: a simulation model or the
+*              IHP SRAM macro
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/05/2026
 **************************************************************/
 
 `default_nettype none

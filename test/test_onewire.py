@@ -12,6 +12,9 @@ ROM = [0x28, 0xFF, 0x4B, 0x10, 0x93, 0x16, 0x04, 0x7C]
 
 @cocotb.test()
 async def onewire_reset_and_read_rom(dut):
+    """Reset and presence, then Read ROM: the device model sees one reset and
+    the 0x33 command, the engine reads back the ROM bytes, and every slot
+    meets the 1-Wire timing checker."""
     b = Bench(dut)
     await b.start()
     await b.load(program("onewire.rfx"))

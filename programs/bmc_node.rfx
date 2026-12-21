@@ -1,0 +1,34 @@
+# A BMC link node in the style of USB Power Delivery's physical layer:
+# biphase mark at 300 kbit/s, a 64-bit preamble, a sync byte, the payload
+# and a CRC-32 (the one USB-PD and Ethernet use: reflected, preset all
+# ones, sent inverted, LSB first). USB-PD's 4b5b symbols and K-codes are
+# not done here: a host that wants them packs the symbols into the bytes it
+# sends, and unpacks what it receives.
+# The lane does every bit (`code bmc`). TX on cc_tx, RX on cc_rx (one wire
+# through a transceiver in practice).
+# Host: write preamble (8 x 0x55), sync (0xD5) and payload into the frame
+# buffer and point FBUF_TX at it (base, length, bit 31): frames are longer
+# than the 8-byte TX FIFO. CTRL.go sends it with the CRC appended. A frame
+# received is checked: EVT and the payload + CRC in the RX FIFO when good
+# (up to 4 payload bytes fit the FIFO; FBUF_RX takes longer ones), ERROR
+# when not. EVT also follows each frame sent.
+# The preamble must not contain the sync byte at any bit offset, together
+# with the sync byte's own first bits: 0x55... then 0xD5 (as Ethernet) is
+# safe; 0xAA... then 0xD5 is not (the hunt matches one bit early).
+
+clock 60MHz
+pin cc_tx = uio[2] idle 0
+pin cc_rx = in[0]
+
+lane code bmc rate 300kHz order lsb tx cc_tx rx cc_rx crc 32 poly 0xEDB88320 init 0xFFFFFFFF residue 0xDEBB20E3 reflect invert sync 0xD5 skip 9 0 end hold
+
+state START:
+  on always: lane rx -> IDLE
+state IDLE:
+  on host_go: lane tx_crc -> SEND
+  on lane end: -> CHECK
+state SEND:
+  on lane done: event -> IDLE
+state CHECK:
+  on crc ok: event; lane rx -> IDLE
+  on crc bad: error; lane rx -> IDLE

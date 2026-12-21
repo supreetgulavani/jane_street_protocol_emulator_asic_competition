@@ -1,11 +1,10 @@
 /**************************************************************
 * Filename: reflex_core.sv
-* Description: 	wires the engine together and 
-*				decodes the executing rule
-*
+* Description: wires the engine together and decodes the
+*              executing rule
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/09/2026
+* Revision Date: 12/10/2026
 **************************************************************/
 
 `default_nettype none

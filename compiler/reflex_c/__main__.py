@@ -1,11 +1,8 @@
-"""############################################################
-# Filename: __main__.py
-# Description:  cmd line: python -m reflex_c build prog.rfx [-o outdir]
-#
-#
-# Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-# Revision Date: 11/30/2026
-############################################################"""
+"""Command line: python -m reflex_c build prog.rfx [-o outdir]
+
+Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
+Last change: 11/30/2026
+"""
 
 import argparse
 import sys

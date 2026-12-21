@@ -223,6 +223,10 @@ async def open_drain_enforced_in_hardware(dut):
 
 @cocotb.test()
 async def fifo_errors_are_never_silent(dut):
+    """Each FIFO misuse raises ERROR with its own cause: a host push into a
+    full TX FIFO, a rule popping an empty TX FIFO, a rule pushing into a full
+    RX FIFO. A host read of an empty RX FIFO is not an error: it returns
+    valid = 0."""
     b = Bench(dut)
     await b.start()
     # TX overflow: 9th push into an 8-deep FIFO
@@ -259,6 +263,8 @@ state S:
 
 @cocotb.test()
 async def halt_and_single_step(dut):
+    """A `halt` action stops the engine after its rule; CTRL.step then runs
+    exactly one rule per write, and the engine stays stopped in between."""
     src = """
 clock 60MHz
 pin y = out[0] idle 0

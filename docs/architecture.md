@@ -1,8 +1,9 @@
 # REFLEX architecture
 
-Status: frozen for the first RTL (16 Nov 2026). Every number marked *decide*
-in the build plan is locked here. The Python reference model
-(`compiler/reflex_c/model.py`) is written from this document.
+This is the engine's contract. The Python reference model
+(`compiler/reflex_c/model.py`) is written from it, and the tests compare the
+RTL with the model on every clock edge. The serial lane and the frame buffer
+have their own document, `docs/lane.md`.
 
 ## 1. Execution model
 

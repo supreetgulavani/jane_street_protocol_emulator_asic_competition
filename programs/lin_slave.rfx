@@ -1,0 +1,55 @@
+# LIN slave (ISO 17987 / LIN 2.2A), 19200 bit/s, through a LIN transceiver
+# (RXD, TXD pins).
+# Written from the specification, not from the RTL. The master sends a
+# header: BREAK (at least 13 dominant bits), a delimiter, SYNC (0x55) and
+# the protected identifier (PID: 6-bit ID, P0 = ID0^ID1^ID2^ID4,
+# P1 = !(ID1^ID3^ID4^ID5)). The slave that owns the ID answers with data
+# bytes and a checksum, 8N1, LSB first.
+# Here: a low longer than 11 bits (longer than any byte can be) is the
+# break; SYNC is skipped (no auto-baud); the PID goes into the shift register
+# and is compared with `match`. On a match the response the host staged in
+# the TX FIFO goes out (the host computes the checksum: the rules cannot
+# add). Our own echo on RXD is never a break, so it is ignored.
+# Host: stage data + checksum in the TX FIFO, the checksum tagged last.
+# EVT: the response was sent. ERROR: our PID came but nothing was staged.
+
+clock 60MHz
+bitorder lsb
+const BIT    = 19200 baud
+const HALF   = 19200 baud / 2
+const BREAK  = 19200 baud * 11
+const SKIP   = 19200 baud * 9.5          # from SYNC's start bit into its stop bit
+match 0xC1                              # PID of ID 0x01
+
+pin rxd = in[0]
+pin txd = out[0] idle 1
+
+state IDLE:
+  on rxd fall: timer A = BREAK -> BREAK
+state BREAK:                  # a byte's low never lasts 11 bits; a break does
+  on rxd rise: -> IDLE
+  on timer A: -> DELIM
+state DELIM:
+  on rxd rise: -> SYNC
+state SYNC:
+  on rxd fall: timer A = SKIP -> PID_WAIT
+state PID_WAIT:               # SYNC's own falling edges come before A elapses
+  on rxd fall if A elapsed: timer A = HALF -> PID_START
+state PID_START:
+  on timer A if rxd low: cnt = 8; timer A = BIT -> PID_BITS
+  on timer A: -> IDLE
+state PID_BITS:
+  on timer A: shift rxd; cnt--; timer A = BIT -> PID_BITS | cnt==0 -> PID_STOP
+state PID_STOP:               # middle of the PID's stop bit
+  on timer A if match: timer A = BIT -> RESPOND
+  on timer A: -> IDLE         # another node's frame
+state RESPOND:                # one bit of response space, then the first byte
+  on timer A if tx_ready: load_tx; cnt = 8; drive txd 0; timer A = BIT -> TX_BITS
+  on timer A: error -> IDLE
+state TX_BITS:
+  on timer A: drive txd data; shift 1; cnt--; timer A = BIT -> TX_BITS | cnt==0 -> TX_STOP
+state TX_STOP:
+  on timer A: drive txd 1; timer A = BIT -> TX_NEXT
+state TX_NEXT:
+  on tx_last if A elapsed: event -> IDLE
+  on tx_more if A elapsed: load_tx; cnt = 8; drive txd 0; timer A = BIT -> TX_BITS

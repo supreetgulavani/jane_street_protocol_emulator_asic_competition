@@ -1,11 +1,10 @@
 /**************************************************************
 * Filename: reflex_data.sv
-* Description:  8-bit shift register, counter, match,
-*                8-byte TX/RX FIFOs
-* 
+* Description: the data path: 8-bit shift register, counter,
+*              address match, 8-byte TX and RX FIFOs
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/05/2026
 **************************************************************/
 
 `default_nettype none

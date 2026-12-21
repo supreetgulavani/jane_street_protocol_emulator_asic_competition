@@ -1,11 +1,10 @@
 /**************************************************************
 * Filename: reflex_io.sv
-* Description:  input sync, edge detect, held events, output 
-*               and open-drain drive
-* 
+* Description: input synchronizers and glitch filters, edge
+*              detect, held events, output and open-drain drive
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/05/2026
 **************************************************************/
 
 `default_nettype none

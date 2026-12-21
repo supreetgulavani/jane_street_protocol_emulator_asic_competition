@@ -16,12 +16,15 @@ and in the netlist the two outputs need not switch in the same instant; the RTL
 switches both at once. JTAG samples on the rising edge, so the model now
 checks setup before it and hold (100 ns) after it instead.
 
-Latest harden (10 Dec, eaedd90: batch 1, TIMER_SCALE, PIN_INV and VERSION,
-with the timer's shifters and adder shared between A and B): precheck,
-gate-level test and routing pass; 21 998 standard cells, 41.3% used; worst
-setup slack 2.16 ns (slow corner; 7.45 ns typical, 10.26 ns fast), worst hold
-slack 0.11 ns (fast), no violations, no routing DRC errors; max slew 35 pins,
-max cap 12. Batch 1 cost 1 212 cells (20 786 at 07250d3) and no timing.
+Latest harden (17 Dec, 2249c41: lane line code 3, BMC): precheck,
+gate-level test and routing pass; 22 114 standard cells, 41.3% used; worst
+setup slack 1.13 ns (slow corner; 6.84 ns typical, 9.74 ns fast), worst hold
+slack 0.10 ns (fast), no violations, no routing DRC errors; max slew 41 pins,
+max cap 21. BMC cost 116 cells. The worst path is not in the lane: it runs
+from the action register's `mem_op` through rule selection back into the
+action register (`a_tmr_op`), the path described below for 856c10c. Its
+fanout is buffered as a chain of 7 `buf_1` (2.2 ns), and one weak `nor4_1`
+with a 1.8 ns slew adds 1.5 ns.
 
 Setup slack history: 3.08 ns (4 Dec, 3d31a72), 1.13 ns with pass-through
 (0245148), where the worst path ran from the lane's CRC width through a
@@ -29,7 +32,8 @@ shift and a variable bit select: those are now registers (856c10c), 1.59 ns,
 then 3.39 ns (25a591c, the same RTL apart from the CAN lane additions: a
 different placement), 1.33 ns (07250d3; worst path not read, a suspect is the
 path bug 20 added from the rule's action into the lane's buffer select),
-2.16 ns (eaedd90, batch 1). At 856c10c the worst path ran from the host port's state through rule selection to the
+2.16 ns (eaedd90, batch 1), 1.13 ns (2249c41, BMC; the action
+register path again). At 856c10c the worst path ran from the host port's state through rule selection to the
 action register: `fire` and `fire_idx` load all 49 action bits, and the
 placement repair buffers that fanout as a chain of 13 `buf_1` (about 5 ns).
 Slack moves by 1 to 2 ns between placements of the same netlist.

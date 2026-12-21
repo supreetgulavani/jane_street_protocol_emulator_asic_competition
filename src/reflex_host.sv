@@ -1,10 +1,10 @@
 /**************************************************************
 * Filename: reflex_host.sv
-* Description: serial loader and control/status/error registers
-* 
+* Description: the serial host port (program loader) and the
+*              control, status and error registers
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/09/2026
+* Revision Date: 12/17/2026
 **************************************************************/
 
 `default_nettype none

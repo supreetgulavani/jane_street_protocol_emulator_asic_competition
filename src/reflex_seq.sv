@@ -1,11 +1,10 @@
 /**************************************************************
 * Filename: reflex_seq.sv
-* Description: 	Track current state & phase; fetch new state’s 4 rules,
-*				 and handle run, halt, single-step
-* 
+* Description: current state and phase; fetches a new state's 4
+*              rules; run, halt and single-step
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 11/19/2026
+* Revision Date: 12/05/2026
 **************************************************************/
 
 `default_nettype none

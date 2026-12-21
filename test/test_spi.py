@@ -20,8 +20,8 @@ def ctrl_program(mode, sclk="1MHz"):
 
 def target_program(mode):
     if mode in (0, 2):
-        return program("spi_target_cpha0.rfx", subs=swap_edges(None) if mode == 2 else ())
-    return program("spi_target_cpha1.rfx", subs=swap_edges(None) if mode == 1 else ())
+        return program("spi_target_cpha0.rfx", subs=swap_edges() if mode == 2 else ())
+    return program("spi_target_cpha1.rfx", subs=swap_edges() if mode == 1 else ())
 
 
 async def run_ctrl(dut, mode, sclk="1MHz"):
@@ -89,10 +89,10 @@ async def run_target(dut, mode, sclk_hz, frames=2, phase_ns=0):
     # the checker looks at MISO as the controller would sample it
     levels = lambda n: (b.line(0) if n == "miso" else bit(dut.ui_raw, 3 + pins[n]))
     chk = SpiTimingChecker(dut.uio_line, levels, mode, t_su=5.0, t_h=0.0, data="miso")
-    chk2 = cocotb.start_soon(_watch(dut, chk))
+    cocotb.start_soon(_watch(dut, chk))
     await b.cycles_wait(20)
     await Timer(phase_ns + 1, unit="ns")      # where the SPI edges fall inside a clock cycle
-    sent, exp_rx = [], []
+    sent = []
     for k in range(frames):
         reply = [0xC5 ^ k, 0x0F, 0x80]
         await b.tx_push(*reply)
@@ -106,8 +106,8 @@ async def run_target(dut, mode, sclk_hz, frames=2, phase_ns=0):
         assert rx == data, f"mode {mode}: engine received {rx}, sent {data}"
     assert b.error == 0
     chk.check()
-    # stop the watcher with a flag (it returns at its next edge) rather than
-    # chk2.cancel(): cocotb 2.1 rejects cancelling this task
+    # stop the watcher with a flag (it returns at its next edge): cocotb 2.1
+    # rejects cancelling the task
     chk.done = True
     return chk.min_su
 

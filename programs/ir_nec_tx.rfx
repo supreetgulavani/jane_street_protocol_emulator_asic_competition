@@ -1,0 +1,45 @@
+# Infrared remote transmitter, NEC protocol, on a 38 kHz carrier.
+# Written from the protocol description, not from the RTL: a 9 ms burst and
+# a 4.5 ms space (the leader), then 32 bits LSB first: address, inverted
+# address, command, inverted command. Each bit is a 562.5 us burst followed
+# by a 562.5 us space (a 0) or a 1687.5 us space (a 1); a final 562.5 us
+# burst ends the frame. A burst is the carrier, a space is the LED off.
+# Timer B makes the carrier (toggle every half period, `+=`: no drift);
+# timer A times the envelope. 9 ms does not fit a 16-bit timer, so the
+# compiler gives timer A a scale (TIMER_SCALE); the listing shows it.
+# Host: push the 4 bytes (it writes the inverted copies). EVT when done.
+
+clock 60MHz
+bitorder lsb
+const LEAD  = 9ms
+const LSPC  = 4.5ms
+const T     = 562.5us
+const TONE  = 1125us                    # added to T for a 1's space
+const HALF  = 38kHz / 2
+
+pin ir = out[0] idle 0
+
+state IDLE:
+  on tx_ready: load_tx; cnt = 8; drive ir 1; timer A = LEAD -> LEAD_ON
+state LEAD_ON:
+  on always: timer B = HALF -> LEAD_BURST
+state LEAD_BURST:
+  on timer A: drive ir 0; timer A += LSPC -> LEAD_SPACE
+  on timer B: toggle ir; timer B += HALF
+state LEAD_SPACE:
+  on timer A: drive ir 1; timer A += T -> BIT_ON
+state BIT_ON:
+  on always: timer B = HALF -> BURST
+state BURST:                            # the space that follows depends on the bit
+  on timer A: drive ir 0; sample data; timer A += T -> SPACE | sample==1 -> SPACE_ONE
+  on timer B: toggle ir; timer B += HALF
+state SPACE:                            # next burst; after 8 bits, the next byte
+  on timer A: drive ir 1; shift 0; cnt--; timer A += T -> BIT_ON | cnt==0 -> NEXT_BYTE
+state SPACE_ONE:
+  on timer A: timer A += TONE -> SPACE
+state NEXT_BYTE:                        # this burst carries the next byte's bit 0, or ends the frame
+  on always if tx_ready: load_tx; cnt = 8; timer B = HALF -> BURST
+  on always: timer B = HALF -> FINAL
+state FINAL:
+  on timer A: drive ir 0; event -> IDLE
+  on timer B: toggle ir; timer B += HALF

@@ -1,0 +1,38 @@
+# HDLC transmitter (ISO/IEC 13239), NRZ, 1 Mbit/s, LSB first.
+# Written from the standard, not from the RTL: an opening flag 0x7E, the
+# frame (address, control, information) with a 0 inserted after every five
+# 1s, the FCS (CRC-16/X.25: x^16 + x^12 + x^5 + 1, preset 0xFFFF, sent
+# inverted, low byte first) also stuffed, then a closing flag. Flags are
+# never stuffed, so the rules send them bit by bit and the lane sends only
+# the stuffed part between them.
+# Host: push the frame bytes (address first) into the TX FIFO, the last one
+# tagged last. EVT is raised once the closing flag is out.
+
+clock 60MHz
+bitorder lsb
+const BIT   = 1MHz
+const FLAG  = 0x7E
+const FIRST = 53 cycles      # what is left of a flag's bit 0 when the rule
+                             # after the one that drove it runs (a rule fetch
+                             # later); measured in test_hdlc
+
+pin tx = out[0] idle 1
+
+lane code nrz rate 1MHz stuff ones 5 order lsb tx tx crc 16 poly 0x8408 init 0xFFFF reflect invert
+
+state IDLE:                  # opening flag, bit 0 at once
+  on tx_ready: load FLAG; cnt = 8; drive tx next -> OPEN
+state OPEN:
+  on always: shift 1; cnt--; timer A = FIRST -> OPEN_BITS
+state OPEN_BITS:
+  on timer A: drive tx data; shift 1; cnt--; timer A += BIT -> OPEN_BITS | cnt==0 -> BODY
+state BODY:                  # the flag's last bit ends: the lane takes over
+  on timer A: lane tx_crc -> SENDING
+state SENDING:               # the lane lets go after the last FCS bit: closing flag
+  on lane done: load FLAG; cnt = 8; drive tx next -> CLOSE
+state CLOSE:
+  on always: shift 1; cnt--; timer A = FIRST -> CLOSE_BITS
+state CLOSE_BITS:
+  on timer A: drive tx data; shift 1; cnt--; timer A += BIT -> CLOSE_BITS | cnt==0 -> END
+state END:                   # back to idle (marks)
+  on timer A: drive tx 1; event -> IDLE

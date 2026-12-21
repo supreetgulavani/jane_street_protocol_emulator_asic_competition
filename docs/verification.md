@@ -1,8 +1,8 @@
 # Verification
 
-State on 7 Dec 2026 (first RTL 16 Nov). Every number in this document was
-produced by a run in this repository; where something was not run, it says
-so.
+Every number in this document was produced by a run in this repository,
+and each one carries the date of that run; where something was not run, it
+says so.
 
 ## Approach
 
@@ -27,9 +27,10 @@ each layer is there to catch what the others cannot.
    A second proof covers the serial lane on its own (any rule op sequence,
    FIFO state and RX waveform, any configuration the compiler allows): the
    CRC against a bit-by-bit reference LFSR, the CRC append, bit stuffing
-   on TX and RX, the Manchester mid-bit transition, and that TX never stops
-   silently and RX never pushes after a stop. It has its own cover task and
-   10 lane mutants, and it found one real problem (bug log 18).
+   on TX and RX, the Manchester mid-bit transition, the biphase-mark (BMC)
+   changes, and that TX never stops silently and RX never pushes after a
+   stop. It has its own cover task and 13 lane mutants, and it found one
+   real problem (bug log 18).
    A third proof covers the frame buffer on its own (any rule, lane and
    host traffic within the pacing the rest of the chip guarantees): one
    port user per cycle, the rule never waits, RX and TX bytes are neither
@@ -137,13 +138,13 @@ are run separately.
 | Layer | Tool | Result |
 |---|---|---|
 | Lint | Verilator `-Wall` | clean (9 Dec 2026) |
-| Compiler + reference model | pytest | 52 of 52 pass (8 Dec 2026, with the `stuff equal 1` refusal and the smoke-image check) |
+| Compiler + reference model | pytest | 56 of 56 pass (12 Dec 2026, with the BMC options) |
 | Smoke test, plain Verilog | Icarus, IHP SRAM macro model | pass (8 Dec 2026): ID, 20 of 20 edges answered in 4 clock edges, 2 UART bytes correct with a 521-clock bit (520.8 nominal). Fails as it should with one synchronizer flop removed (20 errors) |
 | RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 94 of 94 pass (9 Dec 2026, with the two frame buffer tests for bugs 19 and 20) |
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
-| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (8 Dec): **proven**, 8 of 8 cover points reached. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 9 Dec 2026 RTL (a8f4598): 29 of 29 bugs caught with traces from reset (9 core, 10 lane, 10 frame buffer); the 3 controls and the equivalent mutant pass |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (12 Dec, with BMC): **proven**, 11 of 11 cover points reached; the BMC mutants L11 to L13 caught with traces from reset. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 9 Dec 2026 RTL (a8f4598): 29 of 29 bugs caught with traces from reset (9 core, 10 lane, 10 frame buffer); the 3 controls and the equivalent mutant pass. Not yet re-run in full on the BMC RTL (2249c41) |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | 86 of 86 pass at commit cb49b38 (7 Dec 2026, before `test_eth`), 89 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
@@ -237,7 +238,7 @@ step alone can start from a state the design never reaches.
 
 Versions of this document before 1 Dec reported "9 of 9". There were then 8
 real bugs and 2 controls, and the old script counted a failed induction step
-as a catch. Today's 9 of 9 is a different count: M10 (the glitch filter) was
+as a catch. The current 9 of 9 is a different count: M10 (the glitch filter) was
 added with the filter, and every catch is a trace from reset.
 
 The first version of this table had M2 passing. That exposed two weak
