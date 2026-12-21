@@ -3,7 +3,7 @@
 Stages: parse, check (timing and resource limits), encode, emit.
 
 Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-Last change: 12/17/2026
+Last change: 12/21/2026
 """
 
 import json
@@ -413,7 +413,7 @@ class _Compiler:
         self.passes.append((src, dst, self.line))
 
     def parse_lane(self, toks):
-        """lane code nrz|nrzi|manchester|bmc rate <f> [stuff ones|equal <n>]
+        """lane code nrz|nrzi|manchester|bmc rate <f> [stuff ones|equal <n> [flags]]
         [order lsb|msb] [tx <pin> [<pin>]] [rx <pin>] [crc <w> poly <x>
         [init <x>] [residue <x>] [reflect] [invert]] [sync <x>]
         [end none|usb|hold] [first <n>] [check] [frame can]   (docs/lane.md)"""
@@ -462,6 +462,15 @@ class _Compiler:
                         # a stuff bit would be due after every bit, stuff
                         # bits included: no frame can meet that
                         self.err("lane: stuff equal needs a run length of 2 to 7")
+                    if i + 1 < len(toks) and toks[i + 1] == "flags":
+                        # HDLC: N+1 ones then a 0 is a flag, N+2 an abort.
+                        # The receiver counts up to N+2 in 3 bits.
+                        i += 1
+                        if kind != "ones":
+                            self.err("lane: flags go with 'stuff ones <n>' (HDLC)")
+                        if L["stuff_n"] > 5:
+                            self.err("lane: stuff ones with flags needs a run length of 1 to 5")
+                        L["stuff"] = I.LS_FLAGS
             elif t == "order":
                 o = take("order")
                 if o not in ("lsb", "msb"):
@@ -732,10 +741,13 @@ class _Compiler:
             "laneend": (I.SRC_LANE_END, I.EVT_RISE), "laneerror": (I.SRC_LANE_ERR, I.EVT_RISE),
             "crcok": (I.SRC_CRC_OK, I.EVT_HIGH), "crcbad": (I.SRC_CRC_OK, I.EVT_LOW),
             "lanebusy": (I.SRC_LANE_BUSY, I.EVT_HIGH), "laneidle": (I.SRC_LANE_BUSY, I.EVT_LOW),
+            "laneflag": (I.SRC_LANE_END, I.EVT_RISE),       # lane end, with HDLC flags
+            "parityodd": (I.SRC_PARITY, I.EVT_HIGH), "parityeven": (I.SRC_PARITY, I.EVT_LOW),
         }
         key = t.replace(" ", "")
         if key in simple:
             f["src"], f["evt"] = simple[key]
+            r.lane_flag = key == "laneflag"
             return
         if m := re.fullmatch(r"timer\s+([AB])(?:\s+(elapsed|running))?", t):
             f["src"] = I.SRC_TMRA if m.group(1) == "A" else I.SRC_TMRB
@@ -1222,6 +1234,12 @@ class _Compiler:
                     if r.f.get("lane_op") or I.SRC_LANE_DONE <= r.f["src"] <= I.SRC_LANE_BUSY:
                         self.err("this rule uses the serial lane, but the program has no "
                                  "'lane' line to configure it", r.line)
+        for st in self.states:
+            for r in st.rules:
+                if getattr(r, "lane_flag", False) and (
+                        self.lane is None or self.lane["stuff"] != I.LS_FLAGS):
+                    self.err("'lane flag' needs HDLC flags on the lane: "
+                             "'stuff ones <n> flags'", r.line)
 
         # reachability from state 0
         seen, todo = {0}, [0]

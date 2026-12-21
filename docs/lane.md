@@ -84,7 +84,8 @@ lane does *every bit*.
   one) and the lane lets go of the pin. The receiver needs half-bits of at
   most 255 cycles (60 MHz: down to about 120 kbit/s). Removes stuff bits, assembles
   bytes into the RX FIFO or the frame buffer, keeps the CRC, flags a stuffing
-  error, and counts bytes.
+  error, and counts bytes. With HDLC flags (stuffing mode 3, below) it also
+  finds flags and aborts and starts a new frame at each one.
 - **CRC:** one bit-serial LFSR, width 1 to 32, polynomial, initial value,
   bit order and output inversion set by the host. Covers CRC5, CRC15, CRC16,
   CRC32. RX checks the residue.
@@ -129,16 +130,16 @@ New trigger sources, in free codes 9 to 15:
 |---|---|---|
 | 9 | `lane done` | TX finished (data, CRC, end pattern) |
 | 10 | `lane byte` | RX pushed a byte into the RX FIFO |
-| 11 | `lane end` | RX: Manchester or BMC line went idle, frame over (RX stops) |
-| 12 | `lane error` | TX underrun, RX stuffing error, Manchester or BMC violation |
-| 13 | `crc ok` / `crc bad` | level: RX CRC equals the residue |
+| 11 | `lane end` (`lane flag`) | RX: Manchester or BMC line went idle, frame over (RX stops); an HDLC flag (RX goes on) |
+| 12 | `lane error` | TX underrun, RX stuffing error, Manchester or BMC violation, HDLC abort |
+| 13 | `crc ok` / `crc bad` | level: RX CRC equals the residue; with HDLC flags, as it was after the last whole byte |
 | 14 | `lane busy` / `lane idle` | level |
 
 Registers (15 and 16 are the stream commands):
 
 | Addr | Register | Fields |
 |---|---|---|
-| 17 | LANE_CFG | [1:0] code (0 NRZ, 1 NRZI, 2 Manchester, 3 BMC), [3:2] stuffing (0 none, 1 a 0 after N ones, 2 the complement after N equal bits), [6:4] N, [7] LSB first, [11:8] TX channel p, [15:12] TX channel n (driven inverted), [16] p on, [17] n on, [21:18] RX pin, [23:22] end (0 none, 1 USB SE0 SE0 J, 2 six slots at 1), [29:24] CRC width, [30] CRC reflected, [31] CRC sent inverted |
+| 17 | LANE_CFG | [1:0] code (0 NRZ, 1 NRZI, 2 Manchester, 3 BMC), [3:2] stuffing (0 none, 1 a 0 after N ones, 2 the complement after N equal bits, 3 as 1 with HDLC flags on RX, N at most 5), [6:4] N, [7] LSB first, [11:8] TX channel p, [15:12] TX channel n (driven inverted), [16] p on, [17] n on, [21:18] RX pin, [23:22] end (0 none, 1 USB SE0 SE0 J, 2 six slots at 1), [29:24] CRC width, [30] CRC reflected, [31] CRC sent inverted |
 | 18 | LANE_BIT | [15:0] cycles per bit (per half-bit in Manchester and BMC) |
 | 19, 20, 21 | CRC_POLY, CRC_INIT, CRC_RESIDUE | 32 bits each |
 | 22 | LANE_SYNC | [7:0] sync byte, [8] RX hunts for it, [12:9] TX and [15:13] RX bytes at the start not covered by the CRC, [18:16] bits in a frame's first byte (0: 8), [19] TX check, [20] RX ends after a CAN frame (see CAN below) |
@@ -161,6 +162,45 @@ The compiler writes all of these from one line, for example
 `code` is `nrz`, `nrzi`, `manchester` or `bmc`; with `manchester` and `bmc`
 the rate is per bit and the compiler programs half of it. `bmc` refuses
 `end usb` (SE0 needs a pair) and warns when a TX pin idles at 1.
+`stuff ones 5 flags` is stuffing mode 3 (HDLC flags, next section).
+
+## HDLC flags (stuffing mode 3)
+
+Added 21 Dec 2026, for `programs/hdlc_rx.rfx`. Before it, RX treated a
+flag's six 1s as a stuffing error; the program restarted the receiver at
+every flag and the host had to send CTRL.go after every frame, so two
+frames that shared a flag lost the second.
+
+With `stuff ones N flags` the receiver removes stuff bits as with
+`stuff ones N`, and also:
+
+- N+1 ones then a 0 is a flag. It raises `lane end` (written `lane flag`
+  in a program); the receiver keeps running.
+- N+2 ones is an abort. It raises `lane error`, once: the ones that follow
+  (an idle line) are not data and raise nothing more, until a 0.
+- At a flag or an abort the bits of the byte being assembled are dropped
+  (for a whole-byte frame they are the flag's 0 and first N ones), the CRC
+  restarts from its initial value and the skip count reloads, and the next
+  data bit is bit 0 of a new frame's first byte. Nothing else changes: the
+  bytes keep going to the RX FIFO or the frame buffer, so frames sharing a
+  flag, idle flags and idle ones need nothing from the rules.
+- `crc ok` reads the CRC check as it stood the cycle after the last whole
+  byte (a flag is only recognised once its first N+1 bits have gone through
+  the CRC). A flag restarts the CRC but leaves this level alone, so `crc
+  ok` after `lane flag` says whether the frame that just ended was good.
+  It reads `crc bad` after `lane rx` until the first byte.
+
+TX is the same as `stuff ones N`: a program sends flags by sending them
+outside the lane (`programs/hdlc_tx.rfx`). N is at most 5 because the
+receiver counts up to N+2 in its 3-bit run counter. A frame that is not a
+whole number of bytes is not detected as such: up to N+1 extra bits are
+dropped with the flag, more make one more byte, which the CRC check then
+almost always fails.
+
+The cost is 101 generic cells and 2 flops in the lane (the run counter's
+extra states, the realign, and the CRC check taken after each byte); the
+mode reuses the free stuffing code 3 and the `lane end` and `lane error`
+events, so the matcher is unchanged.
 
 A note found while testing: Icarus shares a function's variables between
 the processes that call it, so the TX and RX CRC steps are two separate
@@ -240,7 +280,10 @@ the standards' test vectors. A formal proof of the lane alone
 bit-by-bit reference LFSR on TX and RX; the appended CRC has the right
 length, order and inversion; stuffing never leaves more than N equal bits
 (N ones) on the wire, and RX drops every stuff bit and reports every run
-longer than N; every Manchester bit has its mid-bit transition; BMC changes
+longer than N; with HDLC flags, every bit is classified from the run of
+ones before it (data, stuff bit, flag, abort, the ones after an abort),
+and a flag or an abort drops the partial byte and restarts the CRC, and
+`crc ok` is the check after the last byte; every Manchester bit has its mid-bit transition; BMC changes
 the line at every bit boundary (stuff bits and the change that closes the
 last bit included), at mid-bit for a 1 and not for a 0, and holds it through
 the end pattern; TX never

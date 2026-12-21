@@ -5,12 +5,10 @@
 # 11 bits per character). The CRC-16 (0xA001 reflected, preset 0xFFFF, low
 # byte first) is checked by the host: the lane's CRC works on lane frames,
 # and Modbus bytes have start, parity and stop bits.
-# Parity without an adder: the data-bit state comes in two kinds, EVEN and
-# ODD (the number of 1s so far), and a 1 moves from one to the other; the
-# parity bit is then right or wrong depending on where the eighth bit left
-# us. A branch's two targets are a fixed pair of states (next, next | 1),
-# and EVEN -> ODD and ODD -> EVEN cannot both be such pairs, so each kind
-# has a second, identical copy (EVEN2, ODD2), and so do GOOD and BAD.
+# Parity: 'cnt = 8' at the start bit clears the parity bit, each 'shift rx'
+# toggles it on a 1, so after the eighth data bit 'parity odd' means an odd
+# number of 1s. The parity bit itself is sampled into a branch (P0 or P1),
+# and each of the two checks it against the data's parity.
 # RX FIFO: every byte. EVT: a frame ended (3.5 characters of silence).
 # ERROR: a parity or framing error.
 
@@ -26,27 +24,19 @@ state IDLE:
   on rx fall: timer A = HALF -> START
   on timer B: event                      # the silence that ends a frame
 state START:
-  on timer A if rx low: cnt = 8; timer A = BIT -> EVEN
+  on timer A if rx low: cnt = 8; timer A = BIT -> DATA
   on timer A: -> IDLE
-state EVEN:                              # an even number of 1s so far
-  on timer A if cnt==0: sample rx; timer A = BIT -> GOOD | sample==1 -> BAD
-  on timer A: shift rx; cnt--; timer A = BIT -> EVEN | sample==1 -> ODD
-state ODD:                               # an odd number of 1s so far
-  on timer A if cnt==0: sample rx; timer A = BIT -> BAD2 | sample==1 -> GOOD2
-  on timer A: shift rx; cnt--; timer A = BIT -> ODD2 | sample==1 -> EVEN2
-state ODD2:                              # the same as ODD
-  on timer A if cnt==0: sample rx; timer A = BIT -> BAD2 | sample==1 -> GOOD2
-  on timer A: shift rx; cnt--; timer A = BIT -> ODD2 | sample==1 -> EVEN2
-state EVEN2:                             # the same as EVEN
-  on timer A if cnt==0: sample rx; timer A = BIT -> GOOD | sample==1 -> BAD
-  on timer A: shift rx; cnt--; timer A = BIT -> EVEN | sample==1 -> ODD
-state GOOD:                              # parity right: middle of the stop bit
+state DATA:
+  on timer A: shift rx; cnt--; timer A = BIT -> DATA | cnt==0 -> PARITY
+state PARITY:                            # middle of the parity bit
+  on timer A: sample rx; timer A = BIT -> P0 | sample==1 -> P1
+state P0:                                # parity bit 0: the data must have an even number of 1s
+  on parity odd: -> BAD
+  on timer A if rx high: store_rx; timer B = T35 -> IDLE
+  on timer A: error; timer B = T35 -> IDLE
+state P1:                                # parity bit 1: an odd number of 1s
+  on parity even: -> BAD
   on timer A if rx high: store_rx; timer B = T35 -> IDLE
   on timer A: error; timer B = T35 -> IDLE
 state BAD:                               # parity error (stop bit still to come)
-  on timer A: error; timer B = T35 -> IDLE
-state BAD2:                              # the same as BAD
-  on timer A: error; timer B = T35 -> IDLE
-state GOOD2:                             # the same as GOOD
-  on timer A if rx high: store_rx; timer B = T35 -> IDLE
   on timer A: error; timer B = T35 -> IDLE

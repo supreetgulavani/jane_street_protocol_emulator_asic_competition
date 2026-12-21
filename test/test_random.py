@@ -45,7 +45,7 @@ def random_program(rnd):
                 f["src"] = I.SRC_PIN0 + rnd.randrange(13)
             elif roll < 0.8:
                 f["src"] = rnd.choice([I.SRC_TMRA, I.SRC_TMRB, I.SRC_GO, I.SRC_TXNE,
-                                       I.SRC_CNTZ, I.SRC_MATCH])
+                                       I.SRC_CNTZ, I.SRC_MATCH, I.SRC_PARITY])
             elif roll < 0.85:
                 f["src"] = I.SRC_ALWAYS
             if rnd.random() < 0.5:

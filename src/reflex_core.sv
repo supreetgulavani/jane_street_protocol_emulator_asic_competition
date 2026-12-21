@@ -4,7 +4,7 @@
 *              executing rule
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/10/2026
+* Revision Date: 12/21/2026
 **************************************************************/
 
 `default_nettype none
@@ -95,7 +95,7 @@ logic        run_a, run_b, tmr_late;
 
 // data
 logic        bit_pre, bit_post, bit_smp, alt;
-logic        cntz, mtch, txne, tx_last;
+logic        cntz, mtch, txne, tx_last, par;
 
 // serial lane
 logic [31:0] lane_cfg, crc_poly, crc_init, crc_residue, crc_value;
@@ -303,6 +303,7 @@ reflex_rules u_rules (
 	.mtch    (mtch),
 	.txne    (txne),
 	.tx_last (tx_last),
+	.par     (par),
 	.lane_crc_ok(lane_crc_ok),
 	.lane_busy(lane_busy),
 	.fire    (fire),
@@ -472,6 +473,7 @@ reflex_data u_data (
 	.mtch         (mtch),
 	.txne         (txne),
 	.tx_last      (tx_last),
+	.par          (par),
 	.sr           (sr),
 	.cnt          (cnt),
 	.tx_empty     (tx_empty),

@@ -42,9 +42,10 @@ that never fires, so unprogrammed slots are harmless.
 | 6 | TX FIFO | | | not empty | empty |
 | 7 | match | | | match | no match |
 | 8 | TX last | | | the byte last loaded from the TX FIFO was tagged last | it was not |
-| 9, 10, 11, 12 | lane TX done, RX byte, RX end, error | event | | | |
-| 13 | lane CRC | | | RX CRC equals the residue | it does not |
+| 9, 10, 11, 12 | lane TX done, RX byte, RX end (or HDLC flag), error (or HDLC abort) | event | | | |
+| 13 | lane CRC | | | RX CRC equals the residue (with HDLC flags: after the last byte) | it does not |
 | 14 | lane | | | busy | idle |
+| 15 | parity bit | | | odd number of 1s shifted | even |
 | 16..28 | pin 0..12 | rising edge | falling edge | level 1 | level 0 |
 
 Edges and timer/host events are *events*: held across busy cycles, shown in

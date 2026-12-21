@@ -91,12 +91,34 @@ async def drive_bits(b, bits):
         await ClockCycles(b.dut.clk, BIT)
 
 
-async def rx_frame(b):
-    """The frame in slot 0: FBUF_RXCNT bytes, the first one the flag's last bit."""
-    n = await b.csr_read(I.CSR_FBUF_RXCNT)
-    got = await b.fbuf_read(0, n)
-    assert n >= 1 and got[0] == 0, f"slot starts {got[:1]}, expected the 1-bit 0"
-    return got[1:]
+GOOD, BAD, ABORT = 0x00, 0x01, 0x02     # hdlc_rx's status bytes
+
+
+class FifoReader:
+    """Reads the RX FIFO while frames arrive, as a host would, and splits
+    what it gets into frames at the status byte tagged last."""
+
+    def __init__(self, b):
+        self.b, self.entries, self.stop = b, [], False
+
+    async def run(self):
+        while not self.stop:
+            v = await self.b.csr_read(I.CSR_RX_FIFO)
+            if v & I.RX_VALID:
+                self.entries.append((v & 0xFF, bool(v & I.RX_LAST)))
+            else:
+                await self.b.cycles_wait(BIT)
+
+    def frames(self):
+        out, cur = [], []
+        for byte, last in self.entries:
+            if last:
+                out.append((cur, byte))
+                cur = []
+            else:
+                cur.append(byte)
+        assert not cur, f"bytes after the last status byte: {cur}"
+        return out
 
 
 async def start_rx(dut):
@@ -106,29 +128,88 @@ async def start_rx(dut):
     await b.load(program("hdlc_rx.rfx"))
     await b.go()
     await b.cycles_wait(20)
-    return b
+    rd = FifoReader(b)
+    cocotb.start_soon(rd.run())
+    return b, rd
+
+
+async def receive(dut, bits):
+    """Drive `bits` (idle marks around them) into hdlc_rx; return the frames
+    the host read: (bytes, status) each."""
+    b, rd = await start_rx(dut)
+    await drive_bits(b, [1] * 10 + bits + [1] * 10)
+    await b.cycles_wait(20 * BIT)
+    rd.stop = True
+    await b.cycles_wait(4 * BIT)
+    return b, rd.frames()
+
+
+def body(data):
+    """A frame's bits without flags: data and FCS, stuffed."""
+    return hdlc.stuff(hdlc.lsb_bits(hdlc.with_fcs(data)))
 
 
 @cocotb.test()
 async def hdlc_rx_frames(dut):
-    """Frames from the model: each behind two flags, with stuffed data and
-    FCS and idle marks between them. Each good frame raises EVT with its
-    bytes in the frame buffer; a corrupted FCS raises ERROR."""
-    b = await start_rx(dut)
-    for data in ([0xFF, 0x03, 0x7E, 0xFF, 0x00], [0x01, 0x13, 0xF8]):
-        await drive_bits(b, [1] * 10 + hdlc.encode(data, flags=2) + [1] * 10)
-        await b.cycles_wait(40)
-        got = await rx_frame(b)
-        assert got == hdlc.with_fcs(data), f"RX got {[hex(x) for x in got]}"
-        assert b.evt == 1 and b.error == 0, "a good frame must raise EVT only"
-        await b.clear_flags()
-        await b.go()
+    """Frames from the model, each behind its own flags with idle marks
+    between them, and one with a corrupted FCS: each good frame's bytes
+    and FCS come out followed by the good status, the bad one by the bad
+    status, and ERROR is raised for it. No CTRL.go between frames."""
+    datas = ([0xFF, 0x03, 0x7E, 0xFF, 0x00], [0x01, 0x13, 0xF8])
     bad = hdlc.with_fcs([0x55, 0xAA])
     bad[-1] ^= 0x10
-    bits = hdlc.FLAG_BITS + hdlc.stuff(hdlc.lsb_bits(bad)) + hdlc.FLAG_BITS
-    await drive_bits(b, [1] * 10 + bits + [1] * 10)
-    await b.cycles_wait(40)
-    assert b.error == 1 and b.evt == 0, "a bad FCS must raise ERROR, not EVT"
+    bits = []
+    for data in datas:
+        bits += hdlc.encode(data, flags=2) + [1] * 10
+    bits += hdlc.FLAG_BITS + hdlc.stuff(hdlc.lsb_bits(bad)) + hdlc.FLAG_BITS
+    b, got = await receive(dut, bits)
+    want = [(hdlc.with_fcs(d), GOOD) for d in datas] + [(bad, BAD)]
+    assert got == want, f"frames {got}\nwant {want}"
+    assert b.evt == 1 and b.error == 1
+
+
+@cocotb.test()
+async def hdlc_rx_shared_and_idle_flags(dut):
+    """Back-to-back frames that share one flag, then a run of idle flags
+    before the next frame: all three arrive, nothing for the idle flags."""
+    a, c, d = [0x01, 0x03, 0x41], [0xFF, 0x7E, 0x7D], [0x03, 0x00]
+    bits = (hdlc.FLAG_BITS + body(a) + hdlc.FLAG_BITS + body(c)
+            + hdlc.FLAG_BITS * 5 + body(d) + hdlc.FLAG_BITS)
+    assert hdlc.decode(bits) == [hdlc.with_fcs(x) for x in (a, c, d)]
+    b, got = await receive(dut, bits)
+    assert got == [(hdlc.with_fcs(x), GOOD) for x in (a, c, d)], f"frames {got}"
+    assert b.evt == 1 and b.error == 0
+
+
+@cocotb.test()
+async def hdlc_rx_abort(dut):
+    """A frame aborted after two bytes (seven 1s, then idle 1s), then a
+    good frame: the aborted bytes come out with the abort status and
+    ERROR; the next frame is received as if nothing had happened."""
+    good = [0x22, 0x13, 0x9C]
+    bits = (hdlc.FLAG_BITS + hdlc.stuff(hdlc.lsb_bits([0x12, 0x34])) + [1] * 7 + [1] * 12
+            + hdlc.encode(good))
+    assert hdlc.decode(bits) == [hdlc.with_fcs(good)]
+    b, got = await receive(dut, bits)
+    assert got == [([0x12, 0x34], ABORT), (hdlc.with_fcs(good), GOOD)], f"frames {got}"
+    assert b.evt == 1 and b.error == 1
+
+
+def ends_in_stuffed_zero(data):
+    t = body(data)
+    return t[-6:] == [1] * 5 + [0]
+
+
+@cocotb.test()
+async def hdlc_rx_stuffed_zero_before_flag(dut):
+    """A frame whose FCS ends in five 1s: the stuffed 0 is the last bit
+    before the closing flag, whose own 0 and six 1s follow it."""
+    data = next([0x10, k] for k in range(256) if ends_in_stuffed_zero([0x10, k]))
+    other = next([0x03, k] for k in range(256) if ends_in_stuffed_zero([0x03, k]))
+    bits = hdlc.FLAG_BITS + body(data) + hdlc.FLAG_BITS + body(other) + hdlc.FLAG_BITS
+    b, got = await receive(dut, bits)
+    assert got == [(hdlc.with_fcs(data), GOOD), (hdlc.with_fcs(other), GOOD)], f"frames {got}"
+    assert b.error == 0
 
 
 @cocotb.test()
@@ -138,9 +219,6 @@ async def hdlc_loopback(dut):
     data = [0x7E, 0x7D, 0xFF, 0xFF, 0xC0]
     _, box = await send_frame(dut, data)
     bits, _ = to_bits(box[box.index(0):], BIT)
-    b = await start_rx(dut)
-    await drive_bits(b, [1] * 10 + bits + [1] * 10)
-    await b.cycles_wait(40)
-    got = await rx_frame(b)
-    assert got == hdlc.with_fcs(data), f"RX got {[hex(x) for x in got]}"
+    b, got = await receive(dut, bits)
+    assert got == [(hdlc.with_fcs(data), GOOD)], f"frames {got}"
     assert b.evt == 1 and b.error == 0

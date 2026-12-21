@@ -1,0 +1,29 @@
+# UART transmitter, 8E1: 8 data bits, even parity, one stop bit.
+# The same as uart_tx.rfx with a parity bit. 'cnt = 8' with the load clears
+# the parity bit; each 'drive tx data; shift 1' toggles it on the bit it
+# sends (with a constant shifted in, the parity bit counts the bit shifted
+# out). After the eighth bit the rules branch on 'parity odd' and send the
+# matching parity bit. For odd parity (8O1), swap the two parity rules' targets.
+# Host: push bytes into the TX FIFO. EVT after each byte.
+
+clock 60MHz
+bitorder lsb
+const BIT = 115200 baud
+
+pin tx = out[0] idle 1
+
+state IDLE:
+  on tx_ready: load_tx; cnt = 8; drive tx 0; timer A = BIT -> DATA
+state DATA:
+  on timer A: drive tx data; shift 1; cnt--; timer A = BIT -> DATA | cnt==0 -> PARITY
+state PARITY:                  # the eighth bit is on the line: pick the parity bit
+  on parity odd: -> P1
+  on parity even: -> P0
+state P0:
+  on timer A: drive tx 0; timer A = BIT -> STOP
+state P1:
+  on timer A: drive tx 1; timer A = BIT -> STOP
+state STOP:
+  on timer A: drive tx 1; timer A = BIT -> DONE
+state DONE:
+  on timer A: event -> IDLE

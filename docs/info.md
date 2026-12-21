@@ -32,8 +32,10 @@ about 35 s and still exact to the cycle), an interval capture unit, an
 8-bit shift register with counter and address match, and two 8-byte FIFOs
 do the rest. Beside the rules, a serial lane does bit-level work for the
 fast protocols (NRZ, NRZI, Manchester and biphase-mark line codes, bit
-stuffing, CRCs up to 32 bits, sync hunt) and a 2 KB frame buffer, in a
-second SRAM macro, holds frames longer than the FIFOs. Pins can be
+stuffing, HDLC flag and abort recognition, CRCs up to 32 bits, sync hunt)
+and a 2 KB frame buffer, in a second SRAM macro, holds frames longer than
+the FIFOs. A parity bit follows the bits the rules shift in or out, so
+programs check or send even or odd parity (UART 8E1, Modbus RTU). Pins can be
 inverted at the pads (PIN_INV), and register 31 (VERSION) tells a host
 which features the chip has.
 

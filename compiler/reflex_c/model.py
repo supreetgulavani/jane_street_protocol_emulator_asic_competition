@@ -4,7 +4,7 @@ It runs the encoded rule words, not the .rfx source: the model and the RTL
 decode the same words independently, and the tests compare them every cycle.
 
 Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-Last change: 12/17/2026
+Last change: 12/21/2026
 """
 
 from . import isa as I
@@ -110,6 +110,7 @@ class Model:
         self.tx = []           # entries {last, byte}: bit 8 tags the end of a message
         self.rx = []
         self.last_q = 0        # the byte last loaded from the TX FIFO was tagged last
+        self.par = 0           # parity of the bits shifted since the last counter load
         # streaming host frames
         self.st_tx = self.st_rx = 0
         self.st_n = 0
@@ -454,6 +455,13 @@ class Model:
         elif c == I.C_LOAD_CONST:
             n.cnt = cval & 0xFF
 
+        # parity: a counter load clears it, then a shift toggles it on a 1:
+        # the pin bit shifted in, or (a constant shifted in) the bit shifted out
+        par = 0 if c in (I.C_LOAD8, I.C_LOAD_CONST) else s.par
+        if d == I.D_SHIFT:
+            par ^= smp if ss < I.N_PINS else x.outbit_pre
+        n.par = par
+
         ac = f["alt_cond"]
         if ac == I.A_CNTZ:
             alt = n.cnt == 0
@@ -711,6 +719,7 @@ class Model:
             n.lateA = n.lateB = 255
             n.cnt = n.sr = 0
             n.last_q = 0
+            n.par = 0
             n.stepping = 1 if x.step_p else 0
 
     # commit every next value, then the free-running parts
@@ -774,6 +783,8 @@ class Model:
         elif src == I.SRC_LANE_BUSY:
             bz = self.lane.busy()
             t = (False, False, bool(bz), not bz)[evt]
+        elif src == I.SRC_PARITY:
+            t = (False, False, bool(self.par), not self.par)[evt]
         elif src == I.SRC_TXLAST:
             t = (False, False, bool(self.last_q), not self.last_q)[evt]
         elif src == I.SRC_TXNE:
@@ -815,7 +826,7 @@ class Lane:
                "cleft", "tcrc", "tskip", "tfst")
     RX_REGS = ("rx_on", "rwait", "rprev", "rsync", "msync", "mmid", "rrunb", "rcnt",
                "rsh", "hs", "mg", "rnb", "rrun", "rcrc", "rskip",
-               "rfst", "rph", "rbc", "rleft")
+               "rfst", "rph", "rbc", "rleft", "rpq", "rcok")
 
     def __init__(self):
         for r in self.TX_REGS + self.RX_REGS:
@@ -838,6 +849,8 @@ class Lane:
         """Returns (tx_pop, rx_push, rx_byte, events[4]); stores next state."""
         L = self
         code, smode, sn = cfg & 3, (cfg >> 2) & 3, (cfg >> 4) & 7
+        sones = smode in (I.LS_ONES, I.LS_FLAGS)
+        hflag = smode == I.LS_FLAGS
         lsb, rxpin, endm = (cfg >> 7) & 1, (cfg >> 18) & 15, (cfg >> 22) & 3
         cw, crefl, cinv = (cfg >> 24) & 63, (cfg >> 30) & 1, (cfg >> 31) & 1
         cw5 = cw & 31
@@ -923,7 +936,7 @@ class Lane:
                     n.update(ei=ei_now, ein=1, lvl=lv,
                              se0=1 if (endm == I.LE_USB and ei_now < 2) else 0)
             if have_bit:
-                if smode == I.LS_ONES:
+                if sones:
                     n["run"] = 0 if (is_stuff or not bit_v) else (b_run + 1) & 7
                     if not is_stuff and bit_v and n["run"] == sn:
                         n["spend"], n["sbit"] = 1, 0
@@ -951,6 +964,7 @@ class Lane:
         # ---------------------------------------------------------- RX
         m = {r: getattr(L, r) for r in self.RX_REGS}
         r_byte = r_end = r_err = 0
+        r_algn = 0
         raw_v = raw_ok = d_v = d_ok = 0
         rx_push, rx_byte = 0, 0
         edge_x = x ^ L.xq
@@ -1014,11 +1028,21 @@ class Lane:
                 else:
                     m["rcnt"] = (L.rcnt - 1) & 0xFFFF
             if raw_ok:
-                if smode == I.LS_ONES:
+                if sones:
+                    # HDLC flags: N+1 ones then a 0 is a flag, a further 1 an
+                    # abort; rrun is N+1 in between and 7 after an abort
                     if L.rrun == sn:
-                        if raw_v:
+                        m["rrun"] = ((sn + 1) & 7) if (raw_v and hflag) else 0
+                        if raw_v and not hflag:
                             r_err = 1
-                        m["rrun"] = 0
+                    elif hflag and L.rrun == ((sn + 1) & 7):
+                        r_algn = 1
+                        if raw_v:
+                            r_err, m["rrun"] = 1, 7
+                        else:
+                            r_end, m["rrun"] = 1, 0
+                    elif hflag and L.rrun == 7 and raw_v:
+                        m["rrun"] = 7
                     else:
                         m["rrun"] = (L.rrun + 1) & 7 if raw_v else 0
                         d_v, d_ok = raw_v, 1
@@ -1072,11 +1096,21 @@ class Lane:
                                     m["rleft"] = ((0 if (sh >> 6) & 1 else dlc * 8) + cw) & 0x7F
             if canf and L.rph == 2 and raw_ok:
                 m["rx_on"], r_end = 0, 1
+            if r_algn:            # a flag or an abort: the next bit starts a frame
+                m.update(rnb=r_fnb, rsh=0, rfst=1, rskip=(sync >> 13) & 7,
+                         rcrc=crc_init & cmask)
         if op_rx_stop or init:
             m["rx_on"] = 0
             rx_push = r_byte = r_end = r_err = 0
         if op_crc_reset:
             m["rcrc"] = crc_init & cmask
+        # crc_ok with flags: the check taken the cycle after each byte
+        if op_rx:
+            m["rpq"], m["rcok"] = 0, 0
+        else:
+            m["rpq"] = r_byte
+            if L.rpq:
+                m["rcok"] = self.crc_live(cfg, residue)
 
         self.nxt = (n, m, x)
         return tx_pop, rx_push, rx_byte, (t_done, r_byte, r_end, t_err | r_err)
@@ -1089,10 +1123,16 @@ class Lane:
             setattr(self, k, v)
         self.xq = x
 
-    def crc_ok(self, cfg, residue):
+    def crc_live(self, cfg, residue):
         cw = (cfg >> 24) & 63
         cmask = M32 if cw >= 32 else (1 << cw) - 1
         return 1 if ((self.rcrc ^ residue) & cmask) == 0 else 0
+
+    def crc_ok(self, cfg, residue):
+        """The 'crc ok' level; with HDLC flags, as it was after the last byte."""
+        if ((cfg >> 2) & 3) == I.LS_FLAGS:
+            return self.rcok
+        return self.crc_live(cfg, residue)
 
     def busy(self):
         return 1 if (self.tx_on or self.rx_on) else 0

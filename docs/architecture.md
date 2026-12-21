@@ -169,6 +169,18 @@ The compiler knows these three numbers (4, 1, 6) and uses them to check every
 - 8-byte TX FIFO (host pushes, rules pop) and RX FIFO (rules push, host pops).
 - The bit shifted in comes from any pin, as it was in the cycle the rule
   matched (same snapshot as the trigger), or is a constant 0/1.
+- Parity bit (one flop, for UART, Modbus RTU, PS/2, Wiegand): every shift
+  toggles it on a 1. Shifting from a pin (receiving) it counts the bit
+  shifted in; shifting a constant in (sending, `drive tx data; shift 1`) it
+  counts the bit shifted out, the one just driven. A counter load (`cnt =
+  8` or `cnt = <const>`, which a byte loop starts with) clears it, before a
+  shift in the same rule; init clears it too. Rules read it as a trigger
+  level, `on parity odd` / `on parity even` (source 15). A receiver samples
+  the parity bit into a branch and checks the level in each of the two
+  states (`programs/uart_rx_8e1.rfx`); a transmitter branches on the level
+  after the last data bit and drives 0 or 1 (`programs/uart_tx_8e1.rfx`).
+  It is a trigger, not a condition, because the condition fields are all
+  taken; source 15 was the one free trigger code.
 
 ## 7. Host port
 
@@ -220,7 +232,7 @@ last. `store_rx_last` tags a received byte the same way for the host.
 | 14 | FILTER | [12:0] glitch filter on, per input pin (0..7 uio, 8..12 in) |
 | 29 | START | [5:0] the state init starts from; read: [13:8] the link register |
 | 30 | PASS | two pin-to-pin routes, `docs/compiler.md` |
-| 31 | VERSION | read only: [7:0] revision (2), [31:8] features: 8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter, 12 subroutines, 13 timer scale, 14 pin inversion, 15 BMC line code |
+| 31 | VERSION | read only: [7:0] revision (2), [31:8] features: 8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter, 12 subroutines, 13 timer scale, 14 pin inversion, 15 BMC line code, 16 HDLC flags on lane RX, 17 parity bit (0x0003FF02) |
 | 32 | TIMER_SCALE | [3:0] timer A, [7:4] timer B, [11:8] measure: shift 0 to 15 |
 | 33 | PIN_INV | [12:0] input inverted before the synchronizer, [28:16] push-pull output inverted at the pad (not open-drain channels). For inverted lines (RS-232 levels through one transistor, active-low sensors, the other Manchester convention) without a program change |
 

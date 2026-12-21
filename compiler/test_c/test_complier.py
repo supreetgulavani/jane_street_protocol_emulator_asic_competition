@@ -300,6 +300,39 @@ def test_lane_line_and_ops():
 
 
 
+def test_lane_hdlc_flags():
+    """'stuff ones 5 flags': stuffing mode 3 (HDLC flags on RX); 'lane flag'
+    is the lane end event and needs that mode; at most 5 ones."""
+    hdr = "clock 60MHz\npin rx = in[0]\n"
+    img = compile_text(hdr + "lane code nrz rate 1MHz stuff ones 5 flags rx rx crc 16 poly 0x8408\n"
+                       "state S:\n  on host_go: lane rx -> T\nstate T:\n  on lane flag: event -> T\n"
+                       "  on lane error: error -> T\n")
+    cfg = dict(img.lane_writes)[I.CSR_LANE_CFG]
+    assert (cfg >> 2) & 3 == I.LS_FLAGS and (cfg >> 4) & 7 == 5
+    f = I.unpack(img.words[4])
+    assert (f["src"], f["evt"]) == (I.SRC_LANE_END, I.EVT_RISE)
+    assert img.warnings == []
+    body = "state S:\n  on host_go: lane rx\n"
+    bad("lane code nrz rate 1MHz stuff ones 6 flags rx rx\n" + body,
+        r"flags needs a run length of 1 to 5", header=hdr)
+    bad("lane code nrz rate 1MHz stuff equal 5 flags rx rx\n" + body,
+        r"flags go with 'stuff ones", header=hdr)
+    bad("lane code nrz rate 1MHz stuff ones 5 rx rx\nstate S:\n  on lane flag: -> S\n",
+        r"'lane flag' needs HDLC flags", header=hdr)
+    bad("state S:\n  on lane flag: -> S\n", r"no 'lane' line", header=hdr)
+
+
+def test_parity_trigger():
+    """'on parity odd' / 'on parity even': source 15 as a level, high and
+    low; no lane needed."""
+    img = compile_text(HDR + "state S:\n  on a fall: cnt = 8 -> T\n"
+                       "state T:\n  on parity odd: error -> S\n  on parity even: event -> S\n")
+    f0, f1 = I.unpack(img.words[4]), I.unpack(img.words[5])
+    assert (f0["src"], f0["evt"]) == (I.SRC_PARITY, I.EVT_HIGH)
+    assert (f1["src"], f1["evt"]) == (I.SRC_PARITY, I.EVT_LOW)
+    assert img.warnings == []
+
+
 def test_lane_bmc():
     """Biphase mark: a half-bit slot like Manchester; one wire, so no SE0
     end; a TX pin idling at 1 would hide the first change."""

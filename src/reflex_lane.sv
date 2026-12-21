@@ -10,7 +10,7 @@
 *              cycle.
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/17/2026
+* Revision Date: 12/21/2026
 **************************************************************/
 
 `default_nettype none
@@ -57,9 +57,12 @@ module reflex_lane (
     // to the matcher
     output logic        ev_done,      // TX: last bit (and CRC, end pattern) sent
     output logic        ev_byte,      // RX: a byte went into the RX FIFO
-    output logic        ev_end,       // RX: Manchester or BMC line went idle (frame over)
-    output logic        ev_err,       // TX underrun, RX stuffing, Manchester or BMC error
-    output logic        crc_ok,       // RX CRC equals the residue (level)
+    output logic        ev_end,       // RX: Manchester or BMC line went idle (frame over),
+                                      // or an HDLC flag (stuffing mode 3; RX goes on)
+    output logic        ev_err,       // TX underrun, RX stuffing, Manchester or BMC error,
+                                      // HDLC abort
+    output logic        crc_ok,       // RX CRC equals the residue (level); in stuffing
+                                      // mode 3, as it was after the last whole byte
     output logic        busy,         // TX or RX running (level)
     output logic [31:0] crc_value     // RX CRC, readable by the host
 );
@@ -67,9 +70,11 @@ module reflex_lane (
 // ---------------------------------------------------------------- config
 // line codes: 0 NRZ, 1 NRZI, 2 Manchester, 3 biphase mark (BMC: the line
 // changes at every bit boundary, and at mid-bit for a 1); stuffing: 0 none, 1 after N ones,
-// 2 after N equal bits; end patterns: 0 none, 1 USB (SE0 SE0 J), 2 hold 1
+// 2 after N equal bits, 3 after N ones with HDLC flags on RX (N+1 ones then a 0
+// is a flag, N+2 ones an abort; TX is the same as 1); end patterns: 0 none,
+// 1 USB (SE0 SE0 J), 2 hold 1
 localparam logic [1:0] C_NRZI = 2'd1, C_MAN = 2'd2, C_BMC = 2'd3;
-localparam logic [1:0] S_ONES = 2'd1, S_EQUAL = 2'd2;
+localparam logic [1:0] S_ONES = 2'd1, S_EQUAL = 2'd2, S_FLAGS = 2'd3;
 localparam logic [1:0] E_NONE = 2'd0, E_USB = 2'd1;
 localparam logic [2:0] L_TX = 3'd1, L_TX_CRC = 3'd2, L_ABORT = 3'd3, L_RX = 3'd4,
                        L_RX_STOP = 3'd5, L_CRC_RESET = 3'd6;
@@ -82,11 +87,14 @@ logic [3:0] rxpin;
 logic [5:0] cw;
 logic [2:0] fb;                    // bits in the first byte of a frame, 0 = 8
 logic       chk, canf;
+logic       sones, hflag;          // stuffing after N ones (modes 1 and 3); HDLC flags (3)
 assign fb    = sync[18:16];
 assign chk   = sync[19];
 assign canf  = sync[20];
 assign code  = cfg[1:0];
 assign smode = cfg[3:2];
+assign sones = (smode == S_ONES) || (smode == S_FLAGS);
+assign hflag = (smode == S_FLAGS);
 assign sn    = cfg[6:4];
 assign lsb   = cfg[7];
 assign pen   = cfg[16];
@@ -289,7 +297,7 @@ always_comb begin
 
 		if (have_bit) begin
 			// stuffing (data and CRC bits; a stuff bit starts a new run)
-			if (smode == S_ONES) begin
+			if (sones) begin
 				n_run = (is_stuff || !bit_v) ? 3'd0 : b_run + 3'd1;
 				if (!is_stuff && bit_v && n_run == sn) begin n_spend = 1'b1; n_sbit = 1'b0; end
 			end else if (smode == S_EQUAL) begin
@@ -372,6 +380,7 @@ logic [2:0]  n_rrun;
 logic [31:0] n_rcrc;
 logic [2:0]  n_rskip;
 logic        r_byte, r_end, r_err, raw_v, raw_ok, d_v, d_ok;
+logic        r_flag, r_algn;   // HDLC: a flag; a flag or an abort (start a new frame)
 logic [7:0]  t_iv, half_c, long_th, end_th;
 
 always_comb begin
@@ -383,6 +392,7 @@ always_comb begin
 	r_fnb   = (fb == 3'd0) ? 4'd0 : 4'd8 - {1'b0, fb};
 	r_dlc   = 4'd0;  r_crcb  = 1'b0;
 	r_byte  = 1'b0;  r_end   = 1'b0;  r_err   = 1'b0;
+	r_flag  = 1'b0;  r_algn  = 1'b0;
 	raw_v   = 1'b0;  raw_ok  = 1'b0;  d_v     = 1'b0;  d_ok    = 1'b0;
 	rx_push = 1'b0;  rx_byte = 8'd0;
 	half_c  = (period[15:8] != 8'd0) ? 8'hFF : period[7:0];
@@ -446,12 +456,23 @@ always_comb begin
 			end
 		end
 
-		// remove stuff bits
+		// remove stuff bits. With HDLC flags (S_FLAGS) a run of N+1 ones is
+		// not an error yet: rrun holds N+1 until the next bit, a 0 (a flag)
+		// or a 1 (an abort). After an abort rrun holds 7 (N is at most 5
+		// then) and the ones that follow are not data, until a 0.
 		if (raw_ok) begin
-			if (smode == S_ONES) begin
+			if (sones) begin
 				if (rrun == sn) begin
-					if (raw_v) r_err = 1'b1;
-					n_rrun = 3'd0;
+					// the stuff bit; a 1 instead is a stuffing error, or with
+					// flags the (N+1)th one of a flag or an abort
+					n_rrun = (raw_v && hflag) ? sn + 3'd1 : 3'd0;
+					if (raw_v && !hflag) r_err = 1'b1;
+				end else if (hflag && rrun == sn + 3'd1) begin
+					r_algn = 1'b1;
+					if (raw_v) begin r_err = 1'b1; n_rrun = 3'd7; end       // abort
+					else begin r_flag = 1'b1; r_end = 1'b1; n_rrun = 3'd0; end   // flag
+				end else if (hflag && rrun == 3'd7 && raw_v) begin
+					n_rrun = 3'd7;                       // after an abort: still ones
 				end else begin
 					n_rrun = raw_v ? rrun + 3'd1 : 3'd0;
 					d_v = raw_v; d_ok = 1'b1;
@@ -516,10 +537,18 @@ always_comb begin
 		if (canf && rph == 2'd2 && raw_ok) begin
 			n_rx_on = 1'b0; r_end = 1'b1;
 		end
+		// an HDLC flag or abort ends the frame without stopping RX: the bits
+		// since the last whole byte (the flag's 0 and first N ones) are
+		// dropped, and the next data bit starts a new frame, as after the
+		// sync byte, with the CRC restarted
+		if (r_algn) begin n_rnb = r_fnb; n_rsh = 8'd0; n_rfst = 1'b1; n_rskip = sync[15:13];
+			n_rcrc = crc_init & cmask;
+		end
 	end
 
 	if (op_rx_stop || init) begin
 		n_rx_on = 1'b0; rx_push = 1'b0; r_byte = 1'b0; r_end = 1'b0; r_err = 1'b0;
+		r_flag = 1'b0;
 	end
 	if (op_crc_reset) n_rcrc = crc_init & cmask;
 end
@@ -540,16 +569,34 @@ always_ff @(posedge clk) begin
 	end
 end
 
+// crc_ok. In HDLC mode (S_FLAGS) a flag is recognised only after its first
+// N+1 bits have gone through the CRC, so the level the rules see is the one
+// it had after the last whole byte: rcok, taken the cycle after each byte
+// (rpq), once that byte's last bit is in rcrc. A flag restarts the CRC but
+// leaves rcok, so 'crc ok' after a flag tells whether the frame was good.
+logic crc_live, rpq, rcok;
+assign crc_live = ((rcrc ^ residue) & cmask) == 32'd0;
+always_ff @(posedge clk) begin
+	if (!rst_n) begin
+		rpq <= 1'b0; rcok <= 1'b0;
+	end else if (op_rx) begin
+		rpq <= 1'b0; rcok <= 1'b0;
+	end else begin
+		rpq <= r_byte;
+		if (rpq) rcok <= crc_live;
+	end
+end
+
 assign ev_done   = t_done;
 assign ev_byte   = r_byte;
 assign ev_end    = r_end;
 assign ev_err    = t_err | r_err;
-assign crc_ok    = ((rcrc ^ residue) & cmask) == 32'd0;
+assign crc_ok    = hflag ? rcok : crc_live;
 assign busy      = tx_on | rx_on;
 assign crc_value = rcrc;
 
 logic _unused;
-assign _unused = &{1'b0, cfg[15:8]};
+assign _unused = &{1'b0, cfg[15:8], r_flag};   // r_flag: for the proof
 
 `ifdef FORMAL_LANE
 // ======================================================== lane proof
@@ -570,9 +617,9 @@ always_comb begin
 	else               assume (rst_n);
 	if (!f_ok) assume (!exec && !init);   // the engine needs cycles before its first op
 	assume (cw >= 6'd1 && cw <= 6'd32);
-	assume (smode != 2'd3);
 	if (smode != 2'd0) assume (sn != 3'd0);
 	if (smode == S_EQUAL) assume (sn >= 3'd2);   // the compiler refuses 'stuff equal 1'
+	if (smode == S_FLAGS) assume (sn <= 3'd5);   // ... and flags with more than 5
 end
 always_ff @(posedge clk) if (f_age != 2'd0)
 	assume ($stable(cfg) && $stable(period) && $stable(poly) && $stable(crc_init)
@@ -609,7 +656,7 @@ logic [31:0] f_cv;
 always_comb begin
 	f_run_b = op_tx ? 4'd0 : f_run;
 	f_nrun  = f_run_b;
-	if (smode == S_ONES)       f_nrun = bit_v ? f_run_b + 4'd1 : 4'd0;
+	if (sones)                 f_nrun = bit_v ? f_run_b + 4'd1 : 4'd0;
 	else if (smode == S_EQUAL) f_nrun = (f_run_b == 4'd0 || bit_v != f_rb) ? 4'd1 : f_run_b + 4'd1;
 	if (f_nrun == 4'd15) f_nrun = 4'd14;
 	f_cv = cinv ? ~f_craw : f_craw;
@@ -633,7 +680,7 @@ assign f_rx_live = rx_on & ~op_rx & ~op_rx_stop & ~init;
 always_comb begin
 	f_rr_b = f_rrun;
 	f_rr_n = f_rr_b;
-	if (smode == S_ONES)       f_rr_n = raw_v ? f_rr_b + 4'd1 : 4'd0;
+	if (sones)                 f_rr_n = raw_v ? f_rr_b + 4'd1 : 4'd0;
 	else if (smode == S_EQUAL) f_rr_n = (f_rr_b == 4'd0 || raw_v != f_rrb) ? 4'd1 : f_rr_b + 4'd1;
 	if (f_rr_n == 4'd15) f_rr_n = 4'd14;
 end
@@ -641,11 +688,34 @@ always_ff @(posedge clk) begin
 	if (!rst_n || op_rx) begin
 		f_rrun <= 4'd0; f_rrb <= 1'b0;
 	end else if (rx_on && raw_ok) begin
-		// after a flagged stuffing error the receiver starts a new run
-		if (f_rr_n > {1'b0, sn} && smode != 2'd0) f_rrun <= (smode == S_ONES) ? 4'd0 : 4'd1;
+		// after a flagged stuffing error the receiver starts a new run; with
+		// HDLC flags the run of ones just goes on (a flag, an abort, idle)
+		if (f_rr_n > {1'b0, sn} && (smode == S_ONES || smode == S_EQUAL))
+			f_rrun <= (smode == S_ONES) ? 4'd0 : 4'd1;
 		else f_rrun <= f_rr_n;
 		f_rrb <= raw_v;
 	end
+end
+
+// ---- HDLC flags (S_FLAGS): what the raw run of ones says this bit is
+logic [3:0] f_sn1;                 // N + 1
+logic       f_flag, f_abort, f_data;
+assign f_sn1   = {1'b0, sn} + 4'd1;
+assign f_flag  = (f_rr_b == f_sn1) && !raw_v;            // N+1 ones, then a 0
+assign f_abort = (f_rr_b == f_sn1) && raw_v;             // the (N+2)th one
+assign f_data  = (f_rr_b < {1'b0, sn}) || (f_rr_b > f_sn1 && !raw_v);
+
+// ---- the CRC as it stood after the last byte pushed (for crc_ok, S_FLAGS)
+logic        f_bv;                 // a byte has been pushed since lane rx
+logic        f_fl;                 // a flag has been seen since lane rx (for a cover)
+always_ff @(posedge clk) begin
+	if (!rst_n || op_rx) f_fl <= 1'b0;
+	else if (r_flag)     f_fl <= 1'b1;
+end
+logic [31:0] f_bcrc;
+always_ff @(posedge clk) begin
+	if (!rst_n || op_rx) f_bv <= 1'b0;
+	else if (rx_push) begin f_bv <= 1'b1; f_bcrc <= n_rcrc; end
 end
 
 always_comb if (rst_n && f_ok) begin
@@ -682,7 +752,7 @@ always_comb if (rst_n && f_ok) begin
 	// stuffing (TX): the bits on the wire never hold a run longer than N,
 	// counting data, CRC and stuff bits (ones for S_ONES, equal bits for S_EQUAL)
 	if (f_tx_bit && smode != 2'd0) assert (f_nrun <= {1'b0, sn});
-	if (tx_on && smode == S_ONES) begin
+	if (tx_on && sones) begin
 		assert (f_run == {1'b0, run});
 		assert (spend ? (run == sn && !sbit) : (run < sn));
 	end
@@ -694,15 +764,40 @@ always_comb if (rst_n && f_ok) begin
 
 	// stuffing (RX): the bit after N is the stuff bit and never becomes
 	// data; a run longer than N is always reported
-	if (f_rx_live && raw_ok && smode != 2'd0) begin
+	if (f_rx_live && raw_ok && (smode == S_ONES || smode == S_EQUAL)) begin
 		assert (d_ok == (f_rr_b != {1'b0, sn}));
 		if (f_rr_n > {1'b0, sn}) assert (r_err);
 	end
-	if (rx_on && smode != 2'd0) begin
+	if (rx_on && (smode == S_ONES || smode == S_EQUAL)) begin
 		assert (f_rrun <= {1'b0, sn});
 		assert (f_rrun == {1'b0, rrun});
 		if (smode == S_EQUAL && rrun != 3'd0) assert (f_rrb == rrunb);
 	end
+
+	// HDLC flags (RX): fewer than N ones before a bit, it is data; after N,
+	// a 0 is the stuff bit; N+1 ones then a 0 is a flag, and a further 1
+	// an abort (the error event, and the only error with an NRZ line);
+	// the ones after an abort are not data, the 0 that ends them is
+	if (f_rx_live && raw_ok && hflag) begin
+		assert (d_ok == f_data);
+		assert (r_flag == f_flag);
+		if (f_abort) assert (r_err);
+		if (r_err && !canf) assert (f_abort);
+	end
+	if (rx_on && hflag) assert (rrun == ((f_rrun <= f_sn1) ? f_rrun[2:0] : 3'd7));
+	assert (f_rrun != 4'd15);
+	if (r_flag) assert (hflag && r_end && raw_ok);
+	// a flag or an abort starts a new frame: the partial byte is dropped,
+	// the next data bit is bit 0 of a new first byte, the CRC restarts
+	if (f_rx_live && hflag && raw_ok && (f_flag || f_abort)) begin
+		assert (n_rnb == r_fnb && n_rsh == 8'd0 && n_rfst);
+		assert (n_rcrc == (crc_init & cmask));
+		assert (n_rskip == sync[15:13]);
+	end
+	// crc_ok with flags: the CRC check as it was right after the last byte
+	// (0 before any), taken the cycle after the byte
+	if (rpq) assert (f_bv && rcrc == f_bcrc);
+	if (hflag && !rpq) assert (crc_ok == (f_bv && ((f_bcrc ^ residue) & cmask) == 32'd0));
 
 	// Manchester: the first half of a bit is its complement, the second
 	// half the bit itself, so every bit has its mid-bit transition
@@ -723,7 +818,8 @@ always_comb if (rst_n && f_ok) begin
 	assert (rx_push == r_byte);
 	if (rx_push) assert (rx_on && !op_rx && !op_rx_stop && !init);
 	if (op_rx_stop || init) assert (!n_rx_on && !r_end && !r_err);
-	if (r_end) assert (rx_on && !n_rx_on);
+	if (r_end && !r_flag) assert (rx_on && !n_rx_on);
+	if (r_flag) assert (rx_on);
 end
 
 // the Manchester mid-bit transition, on the line itself
@@ -756,6 +852,10 @@ always_ff @(posedge clk) if (rst_n && f_ok) begin
 	cover (f_rx_live && raw_ok && f_rr_n > {1'b0, sn} && smode == S_EQUAL);
 	cover (t_done);
 	cover (t_err && !tx_on);
+	cover (f_rx_live && r_flag);
+	cover (f_rx_live && f_abort && hflag);
+	cover (rx_push && f_fl);                   // a byte after a flag
+	cover (hflag && crc_ok && f_bv && rx_on && !rpq);
 end
 `endif
 

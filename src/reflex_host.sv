@@ -4,7 +4,7 @@
 *              control, status and error registers
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/17/2026
+* Revision Date: 12/21/2026
 **************************************************************/
 
 `default_nettype none
@@ -117,8 +117,9 @@ localparam logic [6:0] CSR_CTRL = 7'd0, CSR_STATUS = 7'd1, CSR_RULE_ADDR = 7'd2,
 localparam logic [31:0] ID_VALUE = 32'h52464C58;  // "RFLX"
 // VERSION: [7:0] revision, [31:8] one bit per feature a program may check
 //   8 lane, 9 frame buffer, 10 pass-through, 11 glitch filter,
-//   12 subroutines (START, call/return), 13 timer scale, 14 pin inversion
-localparam logic [31:0] VERSION_VALUE = 32'h0000_FF02;
+//   12 subroutines (START, call/return), 13 timer scale, 14 pin inversion,
+//   15 BMC line code, 16 HDLC flags on lane RX, 17 parity bit
+localparam logic [31:0] VERSION_VALUE = 32'h0003_FF02;
 
 //serial front
 logic [2:0]  h_s1, h_s2;            // (tdi, tms, tck)

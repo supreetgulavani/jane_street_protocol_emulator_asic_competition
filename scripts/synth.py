@@ -1,16 +1,14 @@
-"""############################################################
-# Filename: synth.py
-# Description: 	Yosys synthesis check and cell counts
-# - Synthesizes the core w/ SRAM macro as a black box
-# - Prints generic gate cell and flop counts per module
-# - Early warning check, not signoff
-# - Real numbers from TinyTapeout harden
-#  REFLEX_LIB=/path/to/cells.lib python3 scripts/synth.py
-#
-#
-# Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-# Revision Date: 11/30/2026
-############################################################"""
+"""Yosys synthesis check and cell counts.
+
+Synthesizes the core with the SRAM macros as black boxes and prints generic
+cell and flop counts per module. An early warning, not sign-off: the real
+numbers come from the Tiny Tapeout harden. To map to a cell library:
+
+    REFLEX_LIB=/path/to/cells.lib python3 scripts/synth.py
+
+Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
+Last change: 12/04/2026
+"""
 
 import os
 import re

@@ -1,0 +1,35 @@
+# UART receiver, 8E1: 8 data bits, even parity, one stop bit.
+# The same as uart_rx.rfx with a parity check. 'cnt = 8' at the start bit
+# clears the parity bit and each 'shift rx' toggles it on a 1, so after the
+# eighth data bit 'parity odd' means the data had an odd number of 1s. The
+# parity bit is sampled into a branch (P0 or P1), and each checks it. For
+# odd parity (8O1), swap 'parity odd' and 'parity even' below.
+# Host: EVT is raised per good byte; read bytes from the RX FIFO. ERROR: a
+# parity error (the byte is dropped) or a bad stop bit.
+
+clock 60MHz
+bitorder lsb
+const BIT  = 115200 baud
+const HALF = 115200 baud / 2
+
+pin rx = in[0]
+
+state IDLE:
+  on rx fall: timer A = HALF -> START
+state START:
+  on timer A if rx low: cnt = 8; timer A = BIT -> DATA
+  on timer A: -> IDLE                         # a glitch, not a start bit
+state DATA:
+  on timer A: shift rx; cnt--; timer A = BIT -> DATA | cnt==0 -> PARITY
+state PARITY:                                 # middle of the parity bit
+  on timer A: sample rx; timer A = BIT -> P0 | sample==1 -> P1
+state P0:                                     # parity bit 0: even number of 1s wanted
+  on parity odd: -> BAD
+  on timer A if rx high: store_rx; event -> IDLE
+  on timer A: error -> IDLE                   # framing error
+state P1:                                     # parity bit 1: odd number of 1s wanted
+  on parity even: -> BAD
+  on timer A if rx high: store_rx; event -> IDLE
+  on timer A: error -> IDLE
+state BAD:                                    # parity error; wait out the stop bit
+  on timer A: error -> IDLE

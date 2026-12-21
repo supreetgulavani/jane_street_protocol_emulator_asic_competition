@@ -1,8 +1,8 @@
 # Formal proofs
 
     make formal          # SymbiYosys + Yosys + Yices (all in the OSS CAD Suite)
-    make mutate          # check the proofs catch 29 known bugs, with a trace from reset
-    make mutate ONLY=L   # only the 10 lane bugs (about a minute)
+    make mutate          # check the proofs catch 43 known bugs, with a trace from reset
+    make mutate ONLY=L   # only the 21 lane bugs (a few minutes)
     make mutate ONLY=F   # only the 10 frame buffer bugs (about 2 minutes)
 
 `make formal` ends with a summary (`formal/summary.py`) that says what each
@@ -33,6 +33,7 @@ program and *every* host behaviour, because:
 | Exact busy windows | `reflex_seq` | EXEC lasts 1 cycle; FETCH lasts exactly 5; no other phase transitions exist |
 | No lost events | `reflex_io` | an event visible in a cycle where the engine is active but not armed is still visible in the next cycle (a timer event only disappears when that timer is reloaded or stopped) |
 | FIFO safety | `reflex_data` | counts stay in range and match the pointers; a push into a full FIFO or a rule pop from an empty one always raises its error |
+| Parity bit | `reflex_data` | after a counter load or init, while sr changes only by shifts from a pin, the parity bit is the parity of the (up to 8) bits shifted in, where they sit in sr; while it changes only by shifts of a constant, it is the parity of the first bits of the loaded byte in send order, and sr holds the rest of that byte |
 | Reset | `reflex_io`, `reflex_seq` | first cycle after reset: all outputs released and low, no pending events, phase IDLE |
 
 Open-drain safety is not a separate property: the top level forces
@@ -46,8 +47,8 @@ from reset in which it does. It exists because the first version of this
 proof passed while proving nothing (see the bug log in
 `docs/verification.md`).
 
-**make mutate** runs `mutate.py`: it injects 9 known bugs and 2 controls one
-at a time into the core proof, 10 bugs and 1 control into the lane proof,
+**make mutate** runs `mutate.py`: it injects 12 known bugs and 2 controls one
+at a time into the core proof, 21 bugs and 1 control into the lane proof,
 and 10 bugs and 1 control into the frame buffer proof. The proof must pass on the control and on the equivalent mutant.
 On each real bug it must fail, and BMC from reset (task `bmc`, up to 20
 cycles) must then find a real failing trace; a failed induction step alone
@@ -74,6 +75,7 @@ so these assumptions never reach the core proof.
 | CRC append | after the data come exactly `width` CRC bits, the CRC of the data, inverted when asked, LSB first when reflected and MSB first otherwise; only for `lane tx_crc` |
 | TX stuffing | the bits sent (data, CRC and stuff bits) never hold a run longer than N: of ones for `stuff ones N`, of equal bits for `stuff equal N` |
 | RX stuffing | the bit after N is treated as a stuff bit and never delivered as data; a run longer than N always raises the lane error |
+| HDLC flags (stuffing mode 3) | each bit is classified from the run of ones before it: data, stuff bit, flag (N+1 ones then 0: `lane end`, RX goes on), abort (the (N+2)th one: the only error), the ones after an abort (not data); a flag or an abort drops the partial byte, restarts the CRC and the skip count; `crc ok` is the check as it stood after the last byte pushed |
 | Manchester | the first half of every bit is its complement and the second half the bit, so the line changes at every mid-bit |
 | TX stop | the FIFO is never popped while empty; TX never stops without `lane done` or `lane error`, except on `abort` or `init` |
 | RX stop | a byte is pushed only during a running receive and never in the cycle of `rx_stop` or `init`; those leave no event behind |

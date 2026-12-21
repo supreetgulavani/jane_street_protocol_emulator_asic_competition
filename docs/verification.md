@@ -17,19 +17,20 @@ each layer is there to catch what the others cannot.
    replaced by "any 64-bit word on every read" and the host port by free
    signals, so the proof covers every rule program and every host
    behaviour. Lemmas next to the RTL pin down the synchronizer depth, the
-   glitch filter, priority, the exact busy windows, no lost events and
-   FIFO safety. Two checks keep the proof honest: a non-vacuity task must
+   glitch filter, priority, the exact busy windows, no lost events, FIFO
+   safety and the parity bit. Two checks keep the proof honest: a non-vacuity task must
    *fail* with a trace from reset in which the trigger really fires, and
-   `make mutate` injects 9 known bugs, each of which must break the proof
+   `make mutate` injects 12 known bugs, each of which must break the proof
    with a real failing trace from reset (a failed induction step alone
    does not count). That discipline found 5 problems in the proof itself
    (bug log 8 to 12), including a first version that proved nothing.
    A second proof covers the serial lane on its own (any rule op sequence,
    FIFO state and RX waveform, any configuration the compiler allows): the
    CRC against a bit-by-bit reference LFSR, the CRC append, bit stuffing
-   on TX and RX, the Manchester mid-bit transition, the biphase-mark (BMC)
-   changes, and that TX never stops silently and RX never pushes after a
-   stop. It has its own cover task and 13 lane mutants, and it found one
+   on TX and RX, HDLC flags and aborts on RX, the Manchester mid-bit
+   transition, the biphase-mark (BMC) changes, and that TX never stops
+   silently and RX never pushes after a stop. It has its own cover task and
+   21 lane mutants, and it found one
    real problem (bug log 18).
    A third proof covers the frame buffer on its own (any rule, lane and
    host traffic within the pacing the rest of the chip guarantees): one
@@ -159,6 +160,9 @@ here from the specifications.
 |---|---|---|
 | UART TX | 9600, 115200, 1 Mbaud from one program, one constant changed | worst edge error 0.25% of a bit |
 | UART RX | start detect, mid-bit sampling, framing error → ERROR | receives from a sender 3% fast and 3% slow |
+| UART 8E1 | `uart_tx_8e1` sends the even parity bit worked out by the parity bit (bytes with 0 to 8 ones); `uart_rx_8e1` stores good bytes and drops a byte with a wrong parity bit (odd and even data) with ERROR | 115200 baud; the model receiver checks every parity bit |
+| Modbus RTU RX | the specification's example request with its CRC, then a frame with a parity error → ERROR; parity from the parity bit, 7 states (was 10) | 19200 baud 8E1; EVT after 3.5 characters of silence, not before |
+| HDLC RX | frames with stuffed data and FCS, frames sharing one flag, runs of idle flags, an abort mid-frame (its bytes and an abort status, then the next frame), a frame whose FCS ends in a stuffed 0 just before the flag, a bad FCS; no CTRL.go between frames; the lane finds the flags (`stuff ones 5 flags`) | 1 Mbit/s; every frame checked against an independent decoder; `hdlc_tx` looped back |
 | UART auto-baud | learns the rate from 0x55 | locked at 57 600, 250 000, 921 600 with no rate in the program |
 | SPI controller | modes 0 to 3, multi-byte frames | MOSI setup/hold 500 ns at 1 MHz; 133 ns at 3.57 MHz (the structure allows up to 4.29 MHz) |
 | SPI target | modes 0 to 3 | 5 MHz in all modes at 5 clock phases; MISO valid ≥ 33 ns before the controller samples |
@@ -234,6 +238,9 @@ step alone can start from a state the design never reaches.
 | M8 open-drain channel driven high | headline | step 10 |
 | M9 one synchronizer flop removed (reacts in 3) | synchronizer lemma | step 5 |
 | M10 glitch filter lets a 3-sample spike through | glitch filter lemma | step 10 |
+| M11 parity bit counts the bit shifted in when sending (a constant) | parity bit (TX) | step 10 |
+| M12 parity bit not cleared by `cnt = <const>` | parity bit | step 12 |
+| M13 parity bit not cleared by init | parity bit | step 11 |
 | M0 no change (control) | not caught, correctly | (proof passes) |
 
 Versions of this document before 1 Dec reported "9 of 9". There were then 8
@@ -250,15 +257,16 @@ properties (bug log 10 and 11) and one tautology (12), now fixed.
 every cycle (rule ops, `init`, FIFO empty and head byte, the RX pin), except
 the configuration: it is fixed for the whole trace (the host writes it
 while the lane is idle) and inside the compiler's ranges (CRC width 1 to 32,
-stuffing run 1 to 7, 2 to 7 for equal-bit stuffing). The properties are in
+stuffing run 1 to 7, 2 to 7 for equal-bit stuffing, 1 to 5 with HDLC
+flags). The properties are in
 the `` `ifdef FORMAL_LANE `` block of `src/reflex_lane.sv`; they are listed
-in `formal/README.md`. Run 8 Dec 2026, Yices 2.8.0.
+in `formal/README.md`. Run 8 Dec 2026, Yices 2.8.0; again 21 Dec 2026 with the HDLC flags.
 
 | Task | Result | Time |
 |---|---|---|
-| `prove` (k-induction, depth 4) | **pass** | 12 s |
-| `cover` (non-vacuity) | all 11 cover points reached from reset: a CRC-5 sent to its last bit, a stuff bit after N ones and after N equal bits, a Manchester mid-bit, a BMC mid-bit change for a 1, the BMC closing change with no end pattern, a BMC byte received, a received byte after sync, a received stuffing error, TX done, TX underrun | 1 s, steps 3 to 8 |
-| `make mutate ONLY=L` (13 lane bugs + 1 control) | every bug caught with a failing trace from reset; the control passes | 54 s |
+| `prove` (k-induction, depth 4) | **pass** | 14 s |
+| `cover` (non-vacuity) | all 15 cover points reached from reset: a CRC-5 sent to its last bit, a stuff bit after N ones and after N equal bits, a Manchester mid-bit, a BMC mid-bit change for a 1, the BMC closing change with no end pattern, a BMC byte received, a received byte after sync, a received stuffing error, TX done, TX underrun, an HDLC flag, an HDLC abort, a byte received after a flag, `crc ok` taken after a byte | 3 s, steps 3 to 9 |
+| `make mutate ONLY=L` (21 lane bugs + 1 control) | every bug caught with a failing trace from reset; the control passes | a few minutes |
 
 | Mutation | Caught by | Trace from reset |
 |---|---|---|
@@ -275,6 +283,14 @@ in `formal/README.md`. Run 8 Dec 2026, Yices 2.8.0.
 | L11 BMC 0 changes at mid-bit | BMC mid-bit | step 5 |
 | L12 BMC no change at the bit boundary | BMC bit boundary | step 6 |
 | L13 BMC last bit not closed | BMC bit boundary (closing change) | step 6 |
+| L14 HDLC flag not reported | HDLC bit classes (flag) | step 7 |
+| L15 HDLC abort not reported | HDLC bit classes (abort) | step 6 |
+| L16 HDLC flag keeps the partial byte | new frame after a flag | step 6 |
+| L17 HDLC flag does not restart the CRC | new frame after a flag | step 6 |
+| L18 HDLC ones after an abort taken as data | HDLC bit classes (data) | step 7 |
+| L19 HDLC N+1 ones treated as a stuffing error | HDLC run counter | step 6 |
+| L20 `crc ok` with flags reads the live CRC | `crc ok` after the last byte | step 2 |
+| L21 `crc ok` with flags taken before the byte's last bit | `crc ok` after the last byte | step 6 |
 | L0 no change (control) | not caught, correctly | (proof passes) |
 
 The reference CRC is written bit by bit from the textbook LFSR, with a

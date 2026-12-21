@@ -1,44 +1,39 @@
 # HDLC receiver (ISO/IEC 13239), NRZ, 1 Mbit/s, LSB first.
 # Written from the standard, not from the RTL. The lane removes the 0 after
 # every five 1s and keeps the CRC-16/X.25 (residue 0xF0B8 over data and
-# FCS). A flag's six 1s break that rule, so the lane reports them as a
-# stuffing error: here that error *is* the flag. At each flag the rules
-# restart the receiver into the frame-buffer slot RXS. It starts on the
-# flag's last bit, a 0, which it delivers as a 1-bit first byte (`first 1`,
-# left out of the CRC by `skip 0 1`), so RXS+0 holds that 0 and the frame
-# starts at RXS+1. Restarting at every flag also throws away whatever a run
-# of flags left behind.
-# After each byte the rules look at the CRC: the frame was good if it was
-# right after the last byte before the closing flag.
-# EVT: a good frame. FBUF_RXCNT - 1 bytes from RXS+1 are address, control,
-# information and FCS; the receiver then waits for CTRL.go (frames that
-# arrive meanwhile are missed). ERROR: a frame of at least one byte with a
-# bad FCS (the receiver goes on).
+# FCS). With 'stuff ones 5 flags' it also finds the flags: six 1s then a 0
+# is a flag ('lane flag'), a seventh 1 an abort ('lane error'). At either
+# one the lane drops the bits of the byte it was assembling (the flag's own
+# 0 and five 1s), restarts the CRC and starts the next byte, and it goes on
+# receiving: frames that share a flag, and runs of idle flags, need nothing
+# from the rules. 'crc ok' after a flag is the check as it stood after the
+# frame's last byte, so it says whether the frame that just ended was good.
+# RX FIFO: the bytes of each frame (address, control, information, FCS),
+# then one status byte tagged last: 0x00 good, 0x01 bad FCS, 0x02 aborted.
+# The host reads the FIFO while frames arrive (8 entries: 64 us at 1 Mbit/s).
+# EVT: a good frame. ERROR: a bad FCS or an abort.
 # Host: CTRL.go starts it while the line idles.
 
 clock 60MHz
 bitorder lsb
 pin rx = in[0]
-const RXS = slot 0x000
+const GOOD  = 0x00
+const BAD   = 0x01
+const ABORT = 0x02
 
-lane code nrz rate 1MHz stuff ones 5 order lsb rx rx crc 16 poly 0x8408 init 0xFFFF residue 0xF0B8 reflect first 1 skip 0 1
+lane code nrz rate 1MHz stuff ones 5 flags order lsb rx rx crc 16 poly 0x8408 init 0xFFFF residue 0xF0B8 reflect
 
 state IDLE:
-  on host_go: lane rx into RXS -> JUNK
-state RESTART:                 # the flag's last bit (a 0) is still to come
-  on always: lane rx into RXS -> JUNK
-state JUNK:
-  on lane byte: -> EMPTY       # that 0, delivered as the 1-bit first byte
-  on lane error: lane rx_stop -> RESTART
-state EMPTY:                   # no frame byte yet: a flag here is just another flag
-  on lane byte: -> TEST
-  on lane error: lane rx_stop -> RESTART
-state TEST:
-  on crc ok: -> GOOD
-  on crc bad: -> BAD
-state GOOD:                    # the CRC was right after the last byte
-  on lane byte: -> TEST
-  on lane error: event; lane rx_stop -> IDLE
-state BAD:
-  on lane byte: -> TEST
-  on lane error: error; lane rx_stop -> RESTART
+  on host_go: load GOOD; lane rx -> EMPTY
+state EMPTY:                   # no byte since the last flag: a flag or abort here ends nothing
+  on lane byte: -> FRAME
+state FRAME:                   # the lane goes on storing bytes
+  on lane flag: -> CHECK
+  on lane error: load ABORT -> REPORT
+state CHECK:                   # the frame that just ended
+  on crc ok: store_rx_last; event -> EMPTY
+  on crc bad: load BAD -> REPORT
+state REPORT:                  # no byte from the lane for 8 bits after a flag or abort
+  on always: store_rx_last; error -> RELOAD
+state RELOAD:
+  on always: load GOOD -> EMPTY

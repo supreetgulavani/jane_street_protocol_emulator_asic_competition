@@ -59,7 +59,9 @@ timer cannot use the same constant in another action.
 | `host_go`, `always`, `tx_ready`, `tx_empty`, `cnt==0`, `cnt!=0`, `match`, `nomatch` | |
 | `tx_last` / `tx_more` | level: the byte last loaded by `load_tx`/`xchg` was / was not tagged last by the host |
 | `lane done`, `lane byte`, `lane end`, `lane error` | serial lane events (`docs/lane.md`) |
+| `lane flag` | the same event as `lane end`, for a lane with HDLC flags (`stuff ones <n> flags`), which the compiler requires |
 | `crc ok` / `crc bad`, `lane busy` / `lane idle` | serial lane levels |
+| `parity odd` / `parity even` | level: the parity bit, the number of 1s shifted since the last `cnt =` load (`docs/architecture.md` section 6) |
 
 | Conditions (`if`) | |
 |---|---|

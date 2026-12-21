@@ -328,3 +328,91 @@ async def lane_bmc_receive_with_jitter(dut):
     await drive_halves(b, h, 30, rng)
     await b.wait_evt(timeout=2000)
     assert b.error == 1, "a BMC violation must raise lane error"
+
+
+# ------------------------------------------------ HDLC flags on lane RX
+# 'stuff ones 4 flags' at 8 cycles per bit: a flag here is 0, five 1s, 0;
+# six 1s are an abort. The rules add a status byte tagged last after each
+# frame: 0x00 good CRC, 0x0B bad CRC, 0x0A aborted.
+FLAGS4 = """
+clock 60MHz
+pin rd = in[0]
+const OK  = 0x00
+const BAD = 0x0B
+const AB  = 0x0A
+lane code nrz rate 7.5MHz stuff ones 4 flags order lsb rx rd crc 16 poly 0x8408 init 0xFFFF residue 0xF0B8 reflect
+state IDLE:
+  on host_go: lane rx -> EMPTY
+state EMPTY:
+  on lane byte: -> FRAME
+state FRAME:
+  on lane flag: -> CHECK
+  on lane error: load AB -> MARK
+state CHECK:
+  on crc ok: load OK -> MARK
+  on crc bad: load BAD -> MARK
+state MARK:
+  on always: store_rx_last -> EMPTY
+"""
+FLAG4 = [0, 1, 1, 1, 1, 1, 0]
+
+
+def x25(data):
+    c = crc_refl(lsb_bits(data), 0x8408, 0xFFFF, 16) ^ 0xFFFF
+    return list(data) + [c & 0xFF, c >> 8]
+
+
+def stuff4(bits):
+    out, ones = [], 0
+    for v in bits:
+        out.append(v)
+        ones = ones + 1 if v else 0
+        if ones == 4:
+            out.append(0)
+            ones = 0
+    return out
+
+
+async def flags4_run(dut, bits):
+    b = Bench(dut)
+    b.set_in(0, 1)
+    await b.start()
+    await b.load(compile_text(FLAGS4))
+    await b.go()
+    await b.cycles_wait(10)
+    for v in [1] * 4 + bits + [1] * 4:
+        b.set_in(0, v)
+        await ClockCycles(dut.clk, 8)
+    await b.cycles_wait(40)
+    out = []
+    while True:
+        v = await b.csr_read(0x08)                    # RX_FIFO: [9] last, [8] valid
+        if not v & 0x100:
+            return b, out
+        out.append((v & 0xFF) | (0x100 if v & 0x200 else 0))
+
+
+@cocotb.test()
+async def lane_hdlc_flags_shared_flag(dut):
+    """Two frames sharing one flag, run-of-1s data that needs stuffing: both
+    come out whole, each followed by the good status, and a byte that is
+    all flag bits never reaches the FIFO."""
+    a, c = x25([0x0F]), x25([0xF7])
+    bits = FLAG4 + stuff4(lsb_bits(a)) + FLAG4 + stuff4(lsb_bits(c)) + FLAG4
+    b, got = await flags4_run(dut, bits)
+    assert got == a + [0x100] + c + [0x100], f"RX FIFO {[hex(x) for x in got]}"
+    assert b.error == 0 and await b.errors() == 0
+
+
+@cocotb.test()
+async def lane_hdlc_flags_abort_and_bad_crc(dut):
+    """An abort after a byte (six 1s and idle 1s: one error, not one per run
+    of ones), then idle flags and a frame with a bad CRC."""
+    bad = x25([0x21])
+    bad[1] ^= 0x01
+    bits = (FLAG4 + stuff4(lsb_bits([0x3C])) + [1] * 6 + [1] * 11
+            + FLAG4 * 3 + stuff4(lsb_bits(bad)) + FLAG4)
+    b, got = await flags4_run(dut, bits)
+    want = [0x3C, 0x10A] + bad + [0x10B]
+    assert len(want) <= 8
+    assert got == want, f"RX FIFO {[hex(x) for x in got]}, want {[hex(x) for x in want]}"

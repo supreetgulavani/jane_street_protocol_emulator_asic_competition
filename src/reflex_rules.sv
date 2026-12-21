@@ -4,7 +4,7 @@
 *              of them every cycle; the lowest index wins
 *
 * Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-* Revision Date: 12/05/2026
+* Revision Date: 12/21/2026
 **************************************************************/
 
 `default_nettype none
@@ -25,6 +25,7 @@ module reflex_rules (
     input  wire         mtch,
     input  wire         txne,
     input  wire         tx_last,
+    input  wire         par,          // parity bit (reflex_data)
     input  wire         lane_crc_ok,
     input  wire         lane_busy,
 
@@ -59,14 +60,15 @@ logic [3:0][32:0] ev;
    8 = tx_last (the byte last loaded from the TX FIFO was tagged last)
    9..12 = lane events: TX done, RX byte, RX end, error
    13 = lane CRC correct, 14 = lane busy
+   15 = parity bit (high: odd, low: even)
    16 to 28 = pins
 */
 logic [31:0] v_rise, v_fall, v_high, v_low;
 assign v_rise = {3'b000, seen[12:0], 3'b000, seen[32:29], 1'b0,
 				1'b0, 1'b0, seen[28], 1'b0, seen[27], seen[26], 1'b1, 1'b0};
 assign v_fall = {3'b000, seen[25:13], 8'h00, 6'b000000, 1'b1, 1'b0};
-assign v_high = {3'b000, pin_sync, 1'b0, lane_busy, lane_crc_ok, 4'h0, tx_last, mtch, txne, 1'b0, cntz, ~run_b, ~run_a, 1'b1, 1'b0};
-assign v_low  = {3'b000, ~pin_sync, 1'b0, ~lane_busy, ~lane_crc_ok, 4'h0, ~tx_last, ~mtch, ~txne, 1'b0, ~cntz, run_b, run_a, 1'b1, 1'b0};
+assign v_high = {3'b000, pin_sync, par, lane_busy, lane_crc_ok, 4'h0, tx_last, mtch, txne, 1'b0, cntz, ~run_b, ~run_a, 1'b1, 1'b0};
+assign v_low  = {3'b000, ~pin_sync, ~par, ~lane_busy, ~lane_crc_ok, 4'h0, ~tx_last, ~mtch, ~txne, 1'b0, ~cntz, run_b, run_a, 1'b1, 1'b0};
 
 // the latched event a rule's trigger consumes (bit layout of seen/pend)
 function automatic logic [32:0] ev_rise(input logic [4:0] s);

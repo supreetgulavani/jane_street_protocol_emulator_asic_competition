@@ -4,7 +4,7 @@ The RTL decodes the same fields on its own: triggers in src/reflex_rules.sv,
 actions in src/reflex_core.sv.
 
 Author: Supreet Gulavani (sgsupreetgulavani@gmail.com)
-Last change: 12/17/2026
+Last change: 12/21/2026
 """
 
 N_STATES = 64
@@ -56,6 +56,7 @@ SRC_CNTZ, SRC_GO, SRC_TXNE, SRC_MATCH = 4, 5, 6, 7
 SRC_TXLAST = 8          # the byte last loaded from the TX FIFO was tagged 'last'
 SRC_LANE_DONE, SRC_LANE_BYTE, SRC_LANE_END, SRC_LANE_ERR = 9, 10, 11, 12   # lane events
 SRC_CRC_OK, SRC_LANE_BUSY = 13, 14                                         # lane levels
+SRC_PARITY = 15         # level: the parity bit (reflex_data); high odd, low even
 SRC_PIN0 = 16            # 16..23 = uio[0..7], 24..28 = in[0..4]
 N_PINS = 13              # pin index 0..7 = uio, 8..12 = in / out
 
@@ -111,9 +112,11 @@ CSR_PIN_INV = 33
 FEAT_LANE, FEAT_FBUF, FEAT_PASS, FEAT_FILTER = 1 << 8, 1 << 9, 1 << 10, 1 << 11
 FEAT_CALL, FEAT_TSCALE, FEAT_PIN_INV = 1 << 12, 1 << 13, 1 << 14
 FEAT_BMC = 1 << 15
+FEAT_HDLC, FEAT_PARITY = 1 << 16, 1 << 17   # HDLC flags on lane RX; parity bit
 VERSION_REV = 2
 VERSION_VALUE = (VERSION_REV | FEAT_LANE | FEAT_FBUF | FEAT_PASS | FEAT_FILTER
-                 | FEAT_CALL | FEAT_TSCALE | FEAT_PIN_INV | FEAT_BMC)
+                 | FEAT_CALL | FEAT_TSCALE | FEAT_PIN_INV | FEAT_BMC | FEAT_HDLC
+                 | FEAT_PARITY)
 MAX_SHIFT = 15
 MAX_TIMER = 0xFFFF << MAX_SHIFT   # longest timer load, in cycles
 RET_STATE = 63          # next = 63 with the link bit: return
@@ -123,7 +126,7 @@ FBUF_LANE = 1 << 31      # FBUF_TX / FBUF_RX: the lane uses the buffer instead o
 M_NONE, M_PTR, M_LOAD, M_STORE = range(4)
 L_NONE, L_TX, L_TX_CRC, L_ABORT, L_RX, L_RX_STOP, L_CRC_RESET = range(7)
 LC_NRZ, LC_NRZI, LC_MAN, LC_BMC = 0, 1, 2, 3     # line codes (BMC: biphase mark)
-LS_NONE, LS_ONES, LS_EQUAL = 0, 1, 2           # stuffing
+LS_NONE, LS_ONES, LS_EQUAL, LS_FLAGS = 0, 1, 2, 3   # stuffing (3: ones, HDLC flags on RX)
 LE_NONE, LE_USB, LE_HOLD = 0, 1, 2             # end patterns
 FIFO_LAST = 1 << 8       # TX_FIFO write: tag the byte as the end of a message
 RX_VALID, RX_LAST = 1 << 8, 1 << 9   # RX_FIFO read
