@@ -111,7 +111,7 @@ def main():
     total = len(WORD) * rows + (len(WORD) - 1) * GAP
     y_top = HEIGHT - (HEIGHT - total * PX) / 2
 
-    lib = gdstk.Library(unit=1e-6, precision=5e-9)
+    lib = gdstk.Library(unit=1e-6, precision=1e-9)   # Magic needs 1 nm database units
     cell = lib.new_cell("reflex_art")
     cell.add(gdstk.rectangle((0, 0), (WIDTH, HEIGHT),
                              layer=PR_BOUNDARY[0], datatype=PR_BOUNDARY[1]))

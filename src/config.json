@@ -98,6 +98,8 @@
   "//": "buffer SRAM where the 26c4e10 placement put no cells (x 1634.40 to 1715.52, y 170.10 to",
   "//": "699.30). It starts past the last stripe pair over the SRAM array (VGND to 1632.20), and its",
   "//": "Metal4 obstruction leaves the pair through its middle (VPWR 1671.50, VGND to 1679.22) clear.",
+  "//": "It has no power pins on purpose: there is nothing in it to power.",
+  "IGNORE_DISCONNECTED_MODULES": ["reflex_art"],
 
   "//": "No signal routing over the SRAMs: their LEF leaves gaps on Metal4 (46% covered), and the",
   "//": "detailed router parked wires there beside the macro power stripes; the shorts it could not fix",
