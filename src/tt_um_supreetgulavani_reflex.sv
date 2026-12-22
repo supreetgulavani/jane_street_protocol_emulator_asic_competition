@@ -68,7 +68,4 @@ assign uio_oe  = out_oe;
 
 wire _unused = &{ena, 1'b0};
 
-// chip art (src/art): no logic, only Metal4 shapes in the layout
-(* keep *) reflex_art u_art ();
-
 endmodule

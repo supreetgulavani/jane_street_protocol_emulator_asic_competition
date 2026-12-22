@@ -24,7 +24,6 @@ PROJECT_SOURCES = tt_um_supreetgulavani_reflex.sv \
                   reflex_mem.sv \
                   reflex_lane.sv \
                   reflex_frame.sv \
-                  reflex_art.sv \
                   sram_bb.v
 
 # IHP's behavioural model of the SRAM macro (RTL and gate-level simulation).
@@ -64,8 +63,6 @@ VERILOG_SOURCES += $(SRAM_MODEL)
 
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v
-# the netlist keeps the chip art's instance; it is an empty module
-VERILOG_SOURCES += $(SRC_DIR)/reflex_art.sv
 
 # On the netlist every cell is simulated, so the full list below takes over
 # 4 hours. The gate-level run leaves out the slowest protocol programs

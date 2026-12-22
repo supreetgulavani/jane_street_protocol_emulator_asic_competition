@@ -113,6 +113,13 @@ contract and register map), [docs/rules.md](docs/rules.md) (the rule word),
 [docs/lane.md](docs/lane.md) (the serial lane and frame buffer),
 [docs/compiler.md](docs/compiler.md) (the language and the timing checker).
 
+Where each block sits on the chip (the 26c4e10 layout, drawn by
+[scripts/module_map.py](scripts/module_map.py)). The placer puts the blocks
+where their wires are shortest. The two SRAMs sit along the bottom edge and
+the pins along the top left.
+
+![The REFLEX layout, one panel per block](docs/module_map.png)
+
 ## Protocols
 
 Every protocol program in [programs/](programs/) is tested in RTL simulation against
@@ -222,6 +229,7 @@ See a program refused:
 | [test/](test/) | cocotb tests, bus models, the smoke test |
 | [formal/](formal/) | proofs and the mutation runner |
 | [fpga/](fpga/) | Nexys A7 build and the PC link |
+| [scripts/](scripts/) | helper scripts, the module map among them |
 | [docs/](docs/) | architecture, rules, lane, compiler, verification, hardening |
 
 ## How it was built

@@ -84,22 +84,8 @@
         "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x64_c2_bm_bist_fast_1p32V_m55C.lib"],
         "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x64_c2_bm_bist_slow_1p08V_125C.lib"]
       }
-    },
-    "reflex_art": {
-      "instances": {
-        "u_art": { "location": [1634.40, 170.10], "orientation": "N" }
-      },
-      "gds": ["dir::art/reflex_art.gds"],
-      "lef": ["dir::art/reflex_art.lef"]
     }
   },
-
-  "//": "Chip art (src/art/make_art.py): REFLEX on Metal4, no pins, in the strip right of the frame",
-  "//": "buffer SRAM where the 26c4e10 placement put no cells (x 1634.40 to 1715.52, y 170.10 to",
-  "//": "699.30). It starts past the last stripe pair over the SRAM array (VGND to 1632.20), and its",
-  "//": "Metal4 obstruction leaves the pair through its middle (VPWR 1671.50, VGND to 1679.22) clear.",
-  "//": "It has no power pins on purpose: there is nothing in it to power.",
-  "IGNORE_DISCONNECTED_MODULES": ["reflex_art"],
 
   "//": "No signal routing over the SRAMs: their LEF leaves gaps on Metal4 (46% covered), and the",
   "//": "detailed router parked wires there beside the macro power stripes; the shorts it could not fix",

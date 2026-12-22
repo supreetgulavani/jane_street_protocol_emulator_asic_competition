@@ -16,33 +16,25 @@ and in the netlist the two outputs need not switch in the same instant; the RTL
 switches both at once. JTAG samples on the rising edge, so the model now
 checks setup before it and hold (100 ns) after it instead.
 
-Latest harden (22 Dec, 7396389: chip art): precheck (full KLayout DRC),
-LVS and routing pass; 22 042 standard cells, 44.7% used (the art counts as
-macro area); worst setup slack 1.30 ns (slow corner; 6.94 ns typical,
-10.23 ns fast), worst hold slack 0.12 ns (fast), no violations, no routing
-DRC errors; max slew 35 pins, max cap 19. The worst path is the action
-register load, from a pin's synchronizer (`u_io.s2[7]`) through trigger
-match and rule selection into `a_lane_op`. The RTL is that of 26c4e10 (HDLC
-flags, parity bit) plus the art, which has no logic: the 1.1 ns gained is
-placement, not design.
+Latest harden (21 Dec, 26c4e10: HDLC flags on lane RX, parity bit):
+precheck (full KLayout DRC), LVS and routing pass; 22 084 standard cells,
+41.2%; worst setup slack 0.17 ns, worst hold slack 0.12 ns, no violations.
+The worst path runs from the glitch filter's configuration (`cfg_filter`)
+through a pin's trigger match and rule selection into `a_alt_cond`, mostly
+weak gates on long nets (a `nor4_1` and a `nand4_1` at 1.3 ns each) and a
+chain of 7 `buf_1`. Its full gate-level suite passed (125 of 125). Later
+commits change docs, tests and programs only, apart from the chip art below,
+which was added and taken out again: the hardware inputs are those of 26c4e10.
+Where each module was placed: [module_map.png](module_map.png)
+(`scripts/module_map.py`).
 
-Chip art: the word REFLEX in stencil letters on Metal4, 81 x 529 um, in the
-strip right of the frame buffer SRAM where the 26c4e10 placement put no
-cells (`src/art/make_art.py`, macro `reflex_art`, instance `u_art`, placed by
-`MACROS` in `src/config.json`). A pair of power stripes runs down the middle
-of the strip, so each letter is split around it; the macro's Metal4
-obstruction leaves the pair clear. The first harden with it (a4b26ae) failed
-in Magic's GDS write, which copies macro cells verbatim and needs 1 nm
-database units; the art had been written with 5 nm. It is generated with
-1 nm units now, and checked on its own with the PDK's KLayout deck before a
-harden (0 violations; the deck flags a deliberate corner touch).
-
-The harden before (21 Dec, 26c4e10: HDLC flags on lane RX, parity bit):
-22 084 standard cells, 41.2%; setup slack 0.17 ns, from the glitch filter's
-configuration (`cfg_filter`) through a pin's trigger match and rule
-selection into `a_alt_cond`, mostly weak gates on long nets (a `nor4_1` and a
-`nand4_1` at 1.3 ns each) and a chain of 7 `buf_1`. Its full gate-level
-suite passed (125 of 125).
+Chip art, tried and removed (22 Dec): the word REFLEX in stencil letters on
+Metal4, as an empty macro in the strip right of the frame buffer SRAM. The
+first harden with it (a4b26ae) failed in Magic's GDS write, which copies
+macro cells verbatim and needs 1 nm database units (the art had 5 nm); the
+second (7396389) passed precheck, LVS and routing with 1.30 ns setup slack,
+the 1.1 ns gained being placement, not design. It was taken out to keep the
+layout plain.
 
 Setup slack history: 3.08 ns (4 Dec, 3d31a72), 1.13 ns with pass-through
 (0245148), where the worst path ran from the lane's CRC width through a
@@ -52,7 +44,7 @@ different placement), 1.33 ns (07250d3; worst path not read, a suspect is the
 path bug 20 added from the rule's action into the lane's buffer select),
 2.16 ns (eaedd90, batch 1), 1.13 ns (2249c41, BMC; the action
 register path again), 0.17 ns (26c4e10, HDLC flags and parity; the action
-register path, from `cfg_filter`), 1.30 ns (7396389, chip art; the action register
+register path, from `cfg_filter`), 1.30 ns (7396389, chip art, since removed; the action register
 path, from a pin's synchronizer). At 856c10c the worst path ran from the host port's state through rule selection to the
 action register: `fire` and `fire_idx` load all 49 action bits, and the
 placement repair buffers that fanout as a chain of 13 `buf_1` (about 5 ns).
