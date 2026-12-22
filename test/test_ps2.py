@@ -1,5 +1,5 @@
 """programs/ps2_keyboard.rfx against an independent PS/2 host model
-(models/ps2.py): scancodes with the parity worked out by the program, the
+(models/ps2.py): scancodes with the parity from the parity bit, the
 clock's timing, host commands with ACK, a bad parity bit, and the host
 inhibiting the keyboard before and during a frame. Lockstep with the
 reference model is on."""

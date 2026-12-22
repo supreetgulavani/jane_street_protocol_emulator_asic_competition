@@ -16,9 +16,10 @@
 #             wrong parity bit also sets ERROR (the byte is still stored and
 #             acknowledged; the host program answers 0xFE).
 #
-# Parity is computed by the program: the bit loops come in two copies, E
-# (an even number of ones so far) and O, and each data bit that is 1 moves
-# to the other copy. Odd parity: the parity bit is 1 after E, 0 after O.
+# Parity uses the parity bit: 'cnt = 8' at the start of a frame clears it,
+# and each data bit shifted (out with 'shift 1', in with 'shift dat')
+# toggles it on a 1. After the eighth bit, 'parity odd' means the data had
+# an odd number of 1s, so the odd parity bit is 0; 'parity even', it is 1.
 #
 # Clock 12.5 kHz (80 us): 40 us low, 40 us high. Device to host, DATA
 # changes 20 us after CLK rises (the host samples on the falling edge);
@@ -35,7 +36,7 @@ pin clk = uio[0] open-drain idle z
 pin dat = uio[1] open-drain idle z
 
 state IDLE:
-  on dat low if clk high: cnt = 8; timer A = Q -> RF_E        # request to send
+  on dat low if clk high: cnt = 8; timer A = Q -> RF        # request to send
   on tx_ready: timer A = QUIET -> QUIET
 state QUIET:                     # 50 us of an idle bus before a frame
   on clk low: -> IDLE            # inhibited: wait for the host to release
@@ -46,31 +47,23 @@ state QUIET:                     # 50 us of an idle bus before a frame
 state S_FALL:
   on timer A: toggle clk; timer A = HALF -> S_RISE
 state S_RISE:
-  on timer A: toggle clk; timer A = Q -> E_SET
-state E_SET:
+  on timer A: toggle clk; timer A = Q -> D_SET
+state D_SET:
   on timer A if clk low: release dat; error; event -> IDLE      # host inhibit
-  on timer A: drive dat data; shift data; cnt--; timer A = Q -> EF | sample==1 -> OF
-state E_PAR:
-  on timer A if clk low: release dat; error; event -> IDLE
-  on timer A: release dat; timer A = Q -> P_FALL
-state O_SET:
-  on timer A if clk low: release dat; error; event -> IDLE
-  on timer A: drive dat data; shift data; cnt--; timer A = Q -> OF2 | sample==1 -> EF2
-state O_PAR:
+  on timer A: drive dat data; shift 1; cnt--; timer A = Q -> D_FALL
+state D_FALL:
+  on timer A: toggle clk; timer A = HALF -> D_RISE
+state D_RISE:
+  on timer A: toggle clk; timer A = Q -> D_SET | cnt==0 -> PAR
+state PAR:                       # the eighth bit is on DATA: pick the parity bit
+  on parity odd: -> P_0
+  on parity even: -> P_1
+state P_0:
   on timer A if clk low: release dat; error; event -> IDLE
   on timer A: drive dat 0; timer A = Q -> P_FALL
-state EF:
-  on timer A: toggle clk; timer A = HALF -> E_RISE
-state OF:
-  on timer A: toggle clk; timer A = HALF -> O_RISE
-state OF2:
-  on timer A: toggle clk; timer A = HALF -> O_RISE
-state EF2:
-  on timer A: toggle clk; timer A = HALF -> E_RISE
-state E_RISE:
-  on timer A: toggle clk; timer A = Q -> E_SET | cnt==0 -> E_PAR
-state O_RISE:
-  on timer A: toggle clk; timer A = Q -> O_SET | cnt==0 -> O_PAR
+state P_1:
+  on timer A if clk low: release dat; error; event -> IDLE
+  on timer A: release dat; timer A = Q -> P_FALL
 state P_FALL:
   on timer A: toggle clk; timer A = HALF -> P_RISE
 state P_RISE:
@@ -86,30 +79,21 @@ state T_RISE:
 # ---- host to device: the start bit is on DATA before the first clock; the
 # host puts each next bit after a falling edge, REFLEX reads it 20 us after
 # the rising edge: 8 data bits, parity, stop, then the ACK clock (11 clocks)
-state RF_E:
-  on timer A: toggle clk; timer A = HALF -> RR_E | cnt==0 -> RP_E
-state RR_E:
-  on timer A: toggle clk; timer A = Q -> RS_E
-state RP_E:
-  on timer A: toggle clk; timer A = Q -> PS_E
-state RF_O:
-  on timer A: toggle clk; timer A = HALF -> RR_O | cnt==0 -> RP_O
-state RR_O:
-  on timer A: toggle clk; timer A = Q -> RS_O
-state RP_O:
-  on timer A: toggle clk; timer A = Q -> PS_O
-state RF_O2:
-  on timer A: toggle clk; timer A = HALF -> RR_O | cnt==0 -> RP_O
-state RF_E2:
-  on timer A: toggle clk; timer A = HALF -> RR_E | cnt==0 -> RP_E
-state RS_E:
-  on timer A: shift dat; cnt--; timer A = Q -> RF_E | sample==1 -> RF_O
-state RS_O:
-  on timer A: shift dat; cnt--; timer A = Q -> RF_O2 | sample==1 -> RF_E2
-state PS_E:                      # parity must be 1
+state RF:
+  on timer A: toggle clk; timer A = HALF -> RR | cnt==0 -> RP
+state RR:
+  on timer A: toggle clk; timer A = Q -> RS
+state RS:
+  on timer A: shift dat; cnt--; timer A = Q -> RF
+state RP:                        # the parity bit's clock
+  on timer A: toggle clk; timer A = Q -> RCHK
+state RCHK:
+  on parity odd: -> PS_0
+  on parity even: -> PS_1
+state PS_1:                      # an even number of 1s: parity must be 1
   on timer A if dat low: store_rx; error; timer A = Q -> K_FALL
   on timer A: store_rx; timer A = Q -> K_FALL
-state PS_O:                      # parity must be 0
+state PS_0:                      # an odd number of 1s: parity must be 0
   on timer A if dat high: store_rx; error; timer A = Q -> K_FALL
   on timer A: store_rx; timer A = Q -> K_FALL
 state K_FALL:                    # the stop bit's clock

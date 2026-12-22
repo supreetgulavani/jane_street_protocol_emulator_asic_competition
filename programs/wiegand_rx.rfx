@@ -8,7 +8,9 @@
 # Bytes go to the RX FIFO as they fill, MSB first: bits 1-8, 9-16, 17-24;
 # at the end of the frame the shift register is stored once more, tagged
 # last, with the last 26 - 24 = 2 bits in its low bits. The host checks
-# the parity bits (the rules cannot add). EVT at the end of a frame.
+# the parity bits: the parity bit clears at each counter load, and the two
+# parity groups (bits 2-13, 14-25) cross the byte loads at bits 9 and 17.
+# EVT at the end of a frame.
 
 clock 60MHz
 bitorder msb
