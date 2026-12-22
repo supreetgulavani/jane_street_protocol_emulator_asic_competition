@@ -91,8 +91,10 @@ each layer is there to catch what the others cannot.
 
 7. **Gate level and the real memory.** The RTL suite runs with IHP's own
    Verilog model of the SRAM macro by default. CI hardens the design with
-   LibreLane, runs the Tiny Tapeout precheck, and runs the whole cocotb
-   suite on the post-route netlist, lockstep included.
+   LibreLane, runs the Tiny Tapeout precheck, and runs the cocotb suite on
+   the post-route netlist, lockstep included. Since 22 Dec that run leaves
+   out the seven slowest protocol programs (they took over half of a 4.5 h
+   run); the full suite last passed on the netlist at 26c4e10.
 
 8. **Honest bookkeeping.** Every bug found is logged with the layer that
    caught it (below). A score is kept per layer, including the
@@ -145,9 +147,9 @@ are run separately.
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
-| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (12 Dec, with BMC): **proven**, 11 of 11 cover points reached; the BMC mutants L11 to L13 caught with traces from reset. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 9 Dec 2026 RTL (a8f4598): 29 of 29 bugs caught with traces from reset (9 core, 10 lane, 10 frame buffer); the 3 controls and the equivalent mutant pass. Not yet re-run in full on the BMC RTL (2249c41) |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
-| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | 86 of 86 pass at commit cb49b38 (7 Dec 2026, before `test_eth`), 89 min |
+| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs 21 of the 28 modules on the netlist, leaving out `test_ir_nec`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi` (`test/Makefile`) |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
 | Coverage numbers | | not measured |
 
@@ -383,7 +385,7 @@ design error in the RTL had been found. Lockstep could not have found 19 or
 20: the reference model had the same behaviour, because the RTL and the
 model were written by the same author from the same document on the same
 day (`docs/ai_tools.md`). The protocol models and checkers are the
-independent evidence; gate-level simulation and real devices are still to come.
+independent evidence; real devices are still to come.
 
 ## Defects from the 25 Nov review
 

@@ -64,6 +64,13 @@ VERILOG_SOURCES += $(SRAM_MODEL)
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(CURDIR)/gate_level_netlist.v
 
+# On the netlist every cell is simulated, so the full list below takes over
+# 4 hours. The gate-level run leaves out the slowest protocol programs
+# (ir_nec, eth, wiegand, ps2, modbus, lin, midi): they check timing in the
+# programs, which the RTL run covers, and every block they use is still
+# exercised here. Run them on the netlist with COCOTB_TEST_MODULES=...
+COCOTB_TEST_MODULES ?= test_core,test_reconf,test_uart,test_spi,test_stream,test_lane,test_frame,test_link,test_pass,test_jtag,test_swd,test_can,test_usb,test_i2c,test_onewire,test_pulsewire,test_hdlc,test_ws2812,test_dmx512,test_bmc_node,test_random
+
 endif
 
 # Allow sharing configuration between design and testbench via `include`:

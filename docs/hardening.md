@@ -17,7 +17,7 @@ switches both at once. JTAG samples on the rising edge, so the model now
 checks setup before it and hold (100 ns) after it instead.
 
 Latest harden (21 Dec, 26c4e10: HDLC flags on lane RX, parity bit):
-precheck and routing pass; 22 084 standard cells, 41.2% used; worst setup
+precheck, gate-level test and routing pass; 22 084 standard cells, 41.2% used; worst setup
 slack 0.17 ns (slow corner; 6.25 ns typical, 9.75 ns fast), worst hold slack
 0.12 ns (fast), no violations, no routing DRC errors; max slew 48 pins, max
 cap 24. The worst path is the action register load again, this time from
