@@ -16,15 +16,17 @@ and in the netlist the two outputs need not switch in the same instant; the RTL
 switches both at once. JTAG samples on the rising edge, so the model now
 checks setup before it and hold (100 ns) after it instead.
 
-Latest harden (17 Dec, 2249c41: lane line code 3, BMC): precheck,
-gate-level test and routing pass; 22 114 standard cells, 41.3% used; worst
-setup slack 1.13 ns (slow corner; 6.84 ns typical, 9.74 ns fast), worst hold
-slack 0.10 ns (fast), no violations, no routing DRC errors; max slew 41 pins,
-max cap 21. BMC cost 116 cells. The worst path is not in the lane: it runs
-from the action register's `mem_op` through rule selection back into the
-action register (`a_tmr_op`), the path described below for 856c10c. Its
-fanout is buffered as a chain of 7 `buf_1` (2.2 ns), and one weak `nor4_1`
-with a 1.8 ns slew adds 1.5 ns.
+Latest harden (21 Dec, 26c4e10: HDLC flags on lane RX, parity bit):
+precheck and routing pass; 22 084 standard cells, 41.2% used; worst setup
+slack 0.17 ns (slow corner; 6.25 ns typical, 9.75 ns fast), worst hold slack
+0.12 ns (fast), no violations, no routing DRC errors; max slew 48 pins, max
+cap 24. The worst path is the action register load again, this time from
+the glitch filter's configuration (`cfg_filter`) through a pin's trigger
+match and rule selection into `a_alt_cond`. It is not in the lane, and the
+parity flop does not feed it. Its delay is mostly weak gates driving long
+nets (a `nor4_1` and a `nand4_1` at 1.3 ns each, an `a21oi_1` at 0.9 ns) and
+the same chain of 7 `buf_1`. The previous harden (17 Dec, 2249c41, BMC) had
+1.13 ns on the path from `a_mem_op` to `a_tmr_op`.
 
 Setup slack history: 3.08 ns (4 Dec, 3d31a72), 1.13 ns with pass-through
 (0245148), where the worst path ran from the lane's CRC width through a
@@ -33,7 +35,8 @@ then 3.39 ns (25a591c, the same RTL apart from the CAN lane additions: a
 different placement), 1.33 ns (07250d3; worst path not read, a suspect is the
 path bug 20 added from the rule's action into the lane's buffer select),
 2.16 ns (eaedd90, batch 1), 1.13 ns (2249c41, BMC; the action
-register path again). At 856c10c the worst path ran from the host port's state through rule selection to the
+register path again), 0.17 ns (26c4e10, HDLC flags and parity; the action
+register path, from `cfg_filter`). At 856c10c the worst path ran from the host port's state through rule selection to the
 action register: `fire` and `fire_idx` load all 49 action bits, and the
 placement repair buffers that fanout as a chain of 13 `buf_1` (about 5 ns).
 Slack moves by 1 to 2 ns between placements of the same netlist.
