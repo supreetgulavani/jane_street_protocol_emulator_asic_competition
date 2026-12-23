@@ -24,7 +24,8 @@ through a pin's trigger match and rule selection into `a_alt_cond`, mostly
 weak gates on long nets (a `nor4_1` and a `nand4_1` at 1.3 ns each) and a
 chain of 7 `buf_1`. Its full gate-level suite passed (125 of 125). Later
 commits change docs, tests and programs only, apart from the chip art below,
-which was added and taken out again: the hardware inputs are those of 26c4e10.
+which was added and taken out again: the hardware inputs are those of 26c4e10,
+and the harden of 1f016f5 (art removed) came out the same in every number.
 Where each module was placed: [module_map.png](module_map.png)
 (`scripts/module_map.py`).
 
