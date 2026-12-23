@@ -7,9 +7,8 @@
     python3 -m reflex_c check ../programs/*.rfx
 
 Outputs per program: `.hex` (`$readmemh` image of the rule memory), `.bin`
-(byte stream for the serial loader, 5 bytes per register write), `.pdl`
-(`iCall write_<REG>` sequence for the gen_tool IJTAG path), `.lst` (listing
-with addresses, words and computed timings), `.json`.
+(byte stream for the serial loader, 5 bytes per register write), `.lst`
+(listing with addresses, words and computed timings), `.json`.
 
 ## The language
 

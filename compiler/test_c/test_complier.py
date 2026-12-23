@@ -41,7 +41,14 @@ def test_examples_compile_without_warnings(path):
     # every output form is produced
     assert img.hex().count("\n") == I.N_RULES
     assert len(img.loader_bytes()) == 5 * len(img.csr_writes())
-    assert "iCall write_RULE_DATA_HI" in img.pdl()
+    # a load replaces the previous program: every lane register and both
+    # frame buffer windows are written, whether or not this program uses them
+    addrs = [a for a, _ in img.csr_writes()]
+    for reg in (I.CSR_LANE_CFG, I.CSR_LANE_BIT, I.CSR_CRC_POLY, I.CSR_CRC_INIT,
+                I.CSR_CRC_RESIDUE, I.CSR_LANE_SYNC, I.CSR_FBUF_TX, I.CSR_FBUF_RX):
+        assert addrs.count(reg) == 1, f"register {reg} written {addrs.count(reg)} times"
+    assert (I.CSR_FBUF_TX, 0) in img.csr_writes() and (I.CSR_FBUF_RX, 0) in img.csr_writes()
+    assert I.CSR_START not in addrs, "START belongs to the host"
     assert img.listing().startswith("REFLEX listing")
 
 
@@ -421,7 +428,6 @@ def test_pass_routes():
     img = compile_text(hdr + "pass a -> y\npass b -> u\nstate S:\n  on a rise: nop\n")
     assert img.pass_cfg == (1 << 8 | 8 << 4 | 8) | (1 << 8 | 3 << 4 | 9) << 16
     assert (I.CSR_PASS, img.pass_cfg) in img.csr_writes()
-    assert "iCall write_PASS" in img.pdl()
     assert compile_text(hdr + "state S:\n  on a rise: nop\n").pass_cfg == 0
     body = "state S:\n  on a rise: nop\n"
     bad("pass y -> u\n" + body, r"dedicated output", header=hdr)

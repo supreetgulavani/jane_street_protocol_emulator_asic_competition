@@ -1,8 +1,7 @@
-// REFLEX control/status registers for gen_tool:
-//     gen-tool build reflex_csr.rdl --tap
-// The same map is implemented by hand behind the serial loader in
-// src/reflex_host.sv (register index = address / 4 here).
-// NOT YET RUN THROUGH gen_tool: written from docs/architecture.md section 7.
+// REFLEX control and status registers, in SystemRDL.
+// The map is implemented by hand behind the serial host port in
+// src/reflex_host.sv; the register index there is the byte address here / 4.
+// Every field is described in docs/datasheet.md.
 
 addrmap reflex_csr {
     name = "REFLEX control and status";

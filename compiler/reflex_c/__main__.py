@@ -36,7 +36,7 @@ def main(argv=None):
             img.write_all(args.outdir)
             if not args.quiet:
                 print(f"{src}: {len(img.states)} states, {len(img.consts)} constants "
-                      f"-> {Path(args.outdir) / Path(src).stem}.{{hex,bin,pdl,lst,json}}")
+                      f"-> {Path(args.outdir) / Path(src).stem}.{{hex,bin,lst,json}}")
         else:
             print(f"{src}: OK")
     return rc

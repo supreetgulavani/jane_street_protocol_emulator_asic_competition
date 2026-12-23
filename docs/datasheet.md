@@ -376,17 +376,20 @@ The compiler (`python3 -m reflex_c build program.rfx`) writes the load as
 
 1. CTRL = `0x10`: stop the engine, empty the FIFOs, clear the flags.
 2. CHAN_CFG, FILTER, PASS, TIMER_SCALE, PIN_INV.
-3. LANE_CFG, LANE_BIT, CRC_POLY, CRC_INIT, CRC_RESIDUE, LANE_SYNC, if the
-   program uses the serial lane.
+3. LANE_CFG, LANE_BIT, CRC_POLY, CRC_INIT, CRC_RESIDUE, LANE_SYNC (zeros if
+   the program has no lane), then FBUF_TX = 0 and FBUF_RX = 0.
 4. MATCH.
 5. CONST_ADDR = 0, then CONST_DATA once per constant.
 6. RULE_ADDR = 0, then RULE_DATA_LO and RULE_DATA_HI once per rule.
 7. CTRL = `0x03`: run from the START state.
 
 A new program can be loaded at any time the same way, without a reset.
-The load does not write START, FBUF_TX or FBUF_RX, nor the lane registers
-when the new program has no lane: a host that set them for an earlier
-program sets them back to 0 before it loads one that does not use them.
+Steps 2 to 6 write every register a program depends on: the lane
+registers as zeros when the new program has no lane, and FBUF_TX and FBUF_RX
+as 0, so the lane uses the FIFOs until the host points it at the frame
+buffer again. Nothing from the previous program carries over. The one
+exception is START, which belongs to the host: it picks one of two programs
+that share the rule memory, and stays as the host left it.
 
 ## 8. Limits
 

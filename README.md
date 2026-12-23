@@ -207,7 +207,7 @@ USB-UART ([fpga/README.md](fpga/README.md)).
     pip install -r test/requirements.txt      # cocotb, pytest; plus iverilog, verilator, yosys
     make lint
     make compiler        # compiler + reference model tests
-    make prog            # compile programs/*.rfx into build/ (hex, bin, pdl, listing)
+    make prog            # compile programs/*.rfx into build/ (hex, bin, listing, json)
     make sim             # full RTL suite
     make smoke           # plain-Verilog smoke test: Icarus only, no Python, seconds
     make synth           # Yosys check and cell counts

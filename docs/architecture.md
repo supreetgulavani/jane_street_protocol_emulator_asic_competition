@@ -239,9 +239,10 @@ last. `store_rx_last` tags a received byte the same way for the host.
 Registers 15 and 16 are the stream commands; 17 to 28 are the lane and the
 frame buffer (`docs/lane.md`).
 
-The same map is in `docs/reflex_csr.rdl` for gen_tool. The serial framing
-sits in front of a plain `csr_we / csr_re / addr / data` interface inside
-`reflex_host.sv`; the gen_tool IJTAG bridge replaces only the framing.
+The same map is in `docs/reflex_csr.rdl` (SystemRDL), and every field is
+described in [datasheet.md](datasheet.md). The serial framing sits in front
+of a plain `csr_we / csr_re / addr / data` interface inside `reflex_host.sv`,
+so another host interface would replace only the framing.
 
 ## 8. Modules
 
