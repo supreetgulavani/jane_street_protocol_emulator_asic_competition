@@ -19,25 +19,40 @@ always the same: 4 clock cycles (66.7 ns at 60 MHz).
 A protocol is a rule program, written in a small language with real units
 (`115200 baud`, `4.7us`) and compiled to 64-bit rule words. Because the
 hardware's reaction time is fixed, the compiler can check the protocol's
-timing requirements before anything is loaded. UART (with auto-baud), SPI
-controller and target in all four modes, I2C controller and target, 1-Wire,
-JTAG and SWD debug probes, a PS/2 keyboard, a CAN node, a low-speed USB
-device (a HID keyboard), 10BASE-T Ethernet and a made-up
-pulse-width protocol are all just
-programs for the same chip.
+timing requirements before anything is loaded. These are all just programs
+for the same chip, each tested against an independent model of the protocol:
+
+- UART (with auto-baud and 8E1 parity), SPI controller and target in all
+  four modes, I2C controller and target, 1-Wire;
+- JTAG and SWD debug probes, a PS/2 keyboard;
+- a CAN node, a low-speed USB device (a HID keyboard), 10BASE-T Ethernet,
+  a USB Power Delivery-style biphase-mark link;
+- written from the standards after the rest of the design was done, as a
+  test of the claim: Modbus RTU, LIN, DMX512, WS2812 LED strips, an NEC
+  infrared remote, a Wiegand card reader, MIDI, and HDLC (which needed one
+  addition, flag recognition in the serial lane);
+- PULSEWIRE, a pulse-width protocol invented for this project, run on the
+  unchanged hardware.
 
 Up to 64 states × 4 rules live in an SRAM macro. Two timers (31-bit cycle
 counters loaded from 16-bit constants with a per-timer scale, so up to
 about 35 s and still exact to the cycle), an interval capture unit, an
-8-bit shift register with counter and address match, and two 8-byte FIFOs
+8-bit shift register with counter and byte match, and two 8-byte FIFOs
 do the rest. Beside the rules, a serial lane does bit-level work for the
 fast protocols (NRZ, NRZI, Manchester and biphase-mark line codes, bit
 stuffing, HDLC flag and abort recognition, CRCs up to 32 bits, sync hunt)
 and a 2 KB frame buffer, in a second SRAM macro, holds frames longer than
 the FIFOs. A parity bit follows the bits the rules shift in or out, so
 programs check or send even or odd parity (UART 8E1, Modbus RTU). Pins can be
-inverted at the pads (PIN_INV), and register 31 (VERSION) tells a host
-which features the chip has.
+inverted at the pads (PIN_INV), and each input can pass a glitch filter
+that ignores spikes of up to 50 ns. Two pass-through routes copy an input
+straight to an output, beside the rules. Rules can call
+a state as a subroutine and return, and two programs can share the rule
+memory, the START register picking which one runs. Register 31 (VERSION)
+tells a host which features the chip has.
+
+Every register is described in the full datasheet:
+<https://github.com/supreetgulavani/jane_street_protocol_emulator_asic_competition/blob/main/docs/datasheet.md>.
 
 ## How to test
 
@@ -58,6 +73,10 @@ MSB first, TCK at most 1/8 of the system clock:
 
 `uo_out[2]` (ERROR) goes high on a framing error, NACK, FIFO overflow or
 underflow, or a lost event; read register 10 for the cause, write it to clear.
+
+A new program can be loaded at any time the same way, without a reset:
+the load stops the engine and rewrites every register a program depends on,
+so nothing of the previous program carries over.
 
 The program lives in on-chip memory that does not survive deselecting the
 design: load it again after the design is selected.
