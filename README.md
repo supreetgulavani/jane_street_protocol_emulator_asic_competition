@@ -108,8 +108,9 @@ Around that pipeline:
   moves data and reads status. Register 31 (VERSION) lists the features
   this chip has, so a host program can check before it relies on one.
 
-More detail: [docs/architecture.md](docs/architecture.md) (the engine's
-contract and register map), [docs/rules.md](docs/rules.md) (the rule word),
+More detail: [docs/datasheet.md](docs/datasheet.md) (pins, timing, the host
+port and every register), [docs/architecture.md](docs/architecture.md) (the engine's
+contract), [docs/rules.md](docs/rules.md) (the rule word),
 [docs/lane.md](docs/lane.md) (the serial lane and frame buffer),
 [docs/compiler.md](docs/compiler.md) (the language and the timing checker).
 
@@ -230,7 +231,7 @@ See a program refused:
 | [formal/](formal/) | proofs and the mutation runner |
 | [fpga/](fpga/) | Nexys A7 build and the PC link |
 | [scripts/](scripts/) | helper scripts, the module map among them |
-| [docs/](docs/) | architecture, rules, lane, compiler, verification, hardening |
+| [docs/](docs/) | datasheet, architecture, rules, lane, compiler, verification, hardening |
 
 ## How it was built
 
