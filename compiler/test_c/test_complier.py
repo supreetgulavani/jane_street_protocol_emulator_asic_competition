@@ -227,6 +227,49 @@ def test_bad_programs_are_refused(name, pattern):
     assert re.search(pattern, str(e.value)), str(e.value)
 
 
+SIB = HDR + "pin b = in[1]\npin c = in[2]\n"
+
+
+def test_deadline_counts_an_earlier_rule_that_matches_first():
+    # review defect 2: a and c rise together, rule 0 fires, rule 1 answers 2 cycles later
+    msg = bad("state S:\n  on a rise: toggle y\n  on c rise gap 40ns deadline 80ns: toggle y\n",
+              r"deadline 80 ns cannot be met", header=SIB)
+    assert "rule 0 (line" in msg and "put this rule first" in msg
+    img = compile_text(SIB + "state S:\n  on a rise gap 40ns: toggle y\n"
+                             "  on c rise gap 40ns deadline 120ns: toggle y\n")
+    assert [r.worst_cycles for r in img.states[0].rules] == [4, 4 + I.BUSY_STAY + 1]
+    # the same rules the other way round: the edge with the deadline goes first
+    img = compile_text(SIB + "state S:\n  on c rise gap 40ns deadline 80ns: toggle y\n"
+                             "  on a rise: toggle y\n")
+    assert img.states[0].rules[0].worst_cycles == 4
+
+
+def test_deadline_ignores_rules_that_cannot_match_with_it():
+    # the same trigger: one event, one of the two rules fires
+    img = compile_text(SIB + "state S:\n  on c rise if cnt==0 gap 40ns deadline 80ns: toggle y\n"
+                             "  on c rise gap 40ns deadline 80ns: toggle y\n")
+    assert [r.worst_cycles for r in img.states[0].rules] == [4, 4]
+    # conditions that exclude each other
+    img = compile_text(SIB + "state S:\n  on a rise if b high: toggle y\n"
+                             "  on c rise if b low gap 40ns deadline 80ns: toggle y\n")
+    assert img.states[0].rules[1].worst_cycles == 4
+
+
+def test_deadline_refused_behind_a_level_rule_that_stays():
+    bad("state S:\n  on tx_ready: load_tx\n  on c rise deadline 200ns: toggle y\n",
+        r"level trigger and stays in the state.*no bound", header=SIB)
+
+
+def test_listing_names_an_earlier_rule_that_leaves_the_state():
+    img = compile_text(SIB + "state S:\n  on b rise: -> T\n"
+                             "  on c rise gap 40ns entry_gap 140ns deadline 80ns: toggle y\n"
+                             "state T:\n  on b fall: -> S\n")
+    assert img.states[0].rules[1].worst_cycles == 4
+    lst = img.listing()
+    assert "assumes: not together with rule 0" in lst
+    assert "goes to T" in lst and "nothing answers it" in lst
+
+
 def test_deadline_relative_timer_encodes():
     src = ("clock 50MHz\npin y = out[0] idle 0\n"
            "state S:\n  on timer A: toggle y; timer A += 100cycles\n"
@@ -241,7 +284,7 @@ def test_glitch_filter_option():
     src = ("clock 50MHz\npin a = in[0] filter\npin s = uio[2] open-drain idle z filter\n"
            "pin c = in[1]\npin y = out[0] idle 0\n"
            "state S:\n  on a rise gap 40ns deadline 160ns: toggle y\n"
-           "  on c rise gap 40ns deadline 80ns: toggle y\n")
+           "  on c rise gap 40ns deadline 120ns: toggle y\n")
     img = compile_text(src)
     assert img.filter == (1 << 8) | (1 << 2)            # in[0] is index 8, uio[2] is 2
     assert (I.CSR_FILTER, img.filter) in img.csr_writes()

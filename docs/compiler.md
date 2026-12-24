@@ -165,15 +165,30 @@ clock:
       path: after RW rule 0 (line 25): rule fetch keeps the engine busy 6 cycles; the declared gap of 600 ns covers only 3 of them
       to meet it: if the bus guarantees this edge comes at least 1166.67 ns after that rule, say so with 'entry_gap 1166.67ns'; otherwise restructure so the state is not entered just before the edge
 
+The check also counts the other rules of the same state. A lower-numbered
+rule that can match in the same cycle fires first:
+- if it stays in the state, the answer comes 2 cycles later, and each such
+  rule adds its 2 cycles to the bound (the listing names them);
+- if its trigger is a level and it stays, it can fire every 2 cycles for as
+  long as the level holds, so the bound does not exist and a deadline is
+  refused;
+- if it leaves the state, this rule never runs for that edge: the edge is
+  handed to the next state. The listing prints this as an assumption
+  ("assumes: not together with rule 0 ...") and says whether the next state
+  answers the edge. In the SPI targets, CS rising together with an SCLK
+  edge ends the transfer, which is what SPI asks for.
+
+Two rules cannot match together when they have the same trigger (one event,
+one of them fires) or conditions that exclude each other (`if b high` and
+`if b low`, `timer A elapsed` and `A running`); those are not counted.
+
 What the check does not do: it trusts `gap` and `entry_gap` (they are
-assumptions about the other side, printed in the listing), and it does not
-bound rules triggered by levels or timers. It also does not yet count the
-other rules of the same state: a lower-numbered rule that matches in the same
-cycle delays the answer by 2 cycles, and one that changes state can carry the
-event into a state that ignores it. So a deadline can be accepted that the
-chip misses when two events coincide (review defect 2, still open). Timer
-rules are not exact either when a sibling rule matches at the same time; use
-`timer A += N` for periodic rules so that such delays do not accumulate.
+assumptions about the other side, printed in the listing), it counts each
+earlier rule once (an earlier edge rule whose pin toggles again within the
+window would add another 2 cycles), and it does not bound rules triggered by
+levels or timers. Timer rules are not exact when a sibling rule matches at
+the same time; use `timer A += N` for periodic rules so that such delays do
+not accumulate.
 
 ## Writing a new protocol
 

@@ -62,6 +62,7 @@ class Rule:
     trigger_pin: object = None                  # Pin, for pin triggers
     worst_cycles: int = None
     worst_path: str = ""
+    assumes: list = field(default_factory=list)  # timing assumptions, for the listing
     call_name: str = None                       # 'call SUB': the subroutine
     cont: str = None                            # ... and where it returns to
     cont2: str = None                           # ... its second exit ('return2')
@@ -196,6 +197,10 @@ class Image:
                              if r.deadline is not None else "")
                         L.append(f"       reaction <= {r.worst_cycles} cycles "
                                  f"({r.worst_cycles * T:g} ns){d}  [{r.worst_path}]")
+                    elif r.worst_path:
+                        L.append(f"       reaction {r.worst_path}")
+                    for a in r.assumes:
+                        L.append(f"       assumes: {a}")
                 else:
                     L.append(f"  {si * 4 + ri:3d}  {word:016x}  (unused)")
         if self.warnings:
@@ -233,6 +238,27 @@ def _parse_time(text):
             return None
         return 1.0 / (val * _FREQ[unit])
     return None
+
+
+def _is_event(f):
+    """The trigger is a latched event (fires once per occurrence), not a level."""
+    if f["src"] >= I.SRC_PIN0:
+        return f["evt"] in (I.EVT_RISE, I.EVT_FALL)
+    return f["evt"] == I.EVT_RISE and f["src"] in (
+        I.SRC_TMRA, I.SRC_TMRB, I.SRC_GO, I.SRC_LANE_DONE, I.SRC_LANE_BYTE,
+        I.SRC_LANE_END, I.SRC_LANE_ERR)
+
+
+def _may_coincide(a, b):
+    """Rules a and b of one state can both match in the same armed cycle.
+    Not when they share the trigger (one event, one of them fires) or their
+    conditions exclude each other."""
+    if a["src"] == I.SRC_NEVER or (a["src"], a["evt"]) == (b["src"], b["evt"]):
+        return False
+    if (a["qual_en"] and b["qual_en"] and a["qual_src"] == b["qual_src"]
+            and a["qual_lvl"] != b["qual_lvl"]):
+        return False
+    return {a["tmr_cond"], b["tmr_cond"]} != {I.TC_A_ELAPSED, I.TC_A_RUNNING}
 
 
 def _parse_int(text):
@@ -1318,6 +1344,7 @@ class _Compiler:
                                  r.line)
                     continue
                 worst, path, worst_busy = 0, "engine armed", 0
+                by_name = {x.name: x for x in self.states}
                 for (pn, pk, pl, busy) in preds[st.name]:
                     g = r.gap if busy == I.BUSY_STAY else r.entry_gap
                     gc = int(g * self.clock_hz + 1e-9) if g is not None else 1
@@ -1330,19 +1357,67 @@ class _Compiler:
                                 + (f"; the declared gap of {g * 1e9:g} ns covers "
                                    f"only {gc} of them" if g is not None else ""))
                 filt = I.FILTER_DELAY if (r.trigger_pin and r.trigger_pin.filter) else 0
+                # lower-numbered rules of the same state that can match in the
+                # same armed cycle win first (review defect 2)
+                k = st.rules.index(r)
+                ahead, unbounded = 0, None
+                for j, rj in enumerate(st.rules[:k]):
+                    if not _may_coincide(rj.f, r.f):
+                        continue
+                    tg = rj.targets()
+                    stays = st.name in tg
+                    leaves = rj.is_ret or any(t != st.name for t in tg)
+                    if stays and not _is_event(rj.f):
+                        unbounded = unbounded or (j, rj)
+                    elif stays:
+                        ahead += I.BUSY_STAY + 1
+                        path += (f"; + {I.BUSY_STAY + 1} if rule {j} (line {rj.line}) "
+                                 "matches in the same cycle and fires first")
+                    if leaves:
+                        where = ("returns from the subroutine" if rj.is_ret else
+                                 "goes to " + "/".join(t for t in tg if t != st.name))
+                        dest = [] if rj.is_ret else [t for t in tg if t != st.name]
+                        handled = [t for t in dest
+                                   if any((x.f["src"], x.f["evt"]) == (r.f["src"], r.f["evt"])
+                                          for x in by_name[t].rules)]
+                        then = (f"{' and '.join(handled)} "
+                                f"{'handle' if len(handled) > 1 else 'handles'} it"
+                                if handled else "where nothing answers it")
+                        r.assumes.append(
+                            f"not together with rule {j} (line {rj.line}): that rule "
+                            f"wins, {where}, and this edge is left to the next state, "
+                            f"{then}")
+                if unbounded:
+                    j, rj = unbounded
+                    msg = (f"rule {j} (line {rj.line}) in state {st.name} has a level "
+                           "trigger and stays in the state: while its level holds it "
+                           "fires every 2 cycles before this rule, so the reaction "
+                           "has no bound")
+                    if r.deadline is not None:
+                        self.err(f"deadline {r.deadline * 1e9:g} ns cannot be met: "
+                                 + msg, r.line)
+                    r.worst_cycles, r.worst_path = None, "unbounded: " + msg
+                    continue
+                busy_wait = worst
+                worst += ahead
                 r.worst_cycles = I.LATENCY + filt + worst
                 r.worst_path = path
                 if r.deadline is not None:
                     have = r.worst_cycles * T_ns
                     if have > r.deadline * 1e9 + 1e-6:
                         fix = ""
-                        if worst:
+                        if ahead:
+                            fix += (("\n  or" if busy_wait else "\n  to meet it:")
+                                    + " keep the earlier rule from matching together with "
+                                    "this edge (a condition that excludes it), or put "
+                                    "this rule first")
+                        if busy_wait:
                             kw = "gap" if worst_busy == I.BUSY_STAY else "entry_gap"
                             need_gap = (worst_busy + 1) * T_ns
                             fix = (f"\n  to meet it: if the bus guarantees this edge comes "
                                    f"at least {need_gap:g} ns after that rule, say so with "
                                    f"'{kw} {need_gap:g}ns'; otherwise restructure so the "
-                                   "state is not entered just before the edge")
+                                   "state is not entered just before the edge") + fix
                         self.err(
                             f"deadline {r.deadline * 1e9:g} ns cannot be met in state "
                             f"{st.name}\n"
