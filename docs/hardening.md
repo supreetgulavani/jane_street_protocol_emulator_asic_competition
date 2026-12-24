@@ -26,6 +26,13 @@ chain of 7 `buf_1`. Its full gate-level suite passed (125 of 125). Later
 commits change docs, tests and programs only, apart from the chip art below,
 which was added and taken out again: the hardware inputs are those of 26c4e10,
 and the harden of 1f016f5 (art removed) came out the same in every number.
+Of the 1 000 worst setup paths of f431cba, about 300 start at `cfg_filter`,
+including the worst. A program never changes it while it runs, so these
+paths could be declared false; with all 51 configuration flops excluded the
+worst slack is 0.35 ns, from a pin synchronizer through the same trigger and
+rule logic. The constraint was not added (decided 24 Dec): the paths meet
+timing as they are, and the chip does not block a host write to FILTER
+while it runs.
 Where each module was placed: [module_map.png](module_map.png)
 (`scripts/module_map.py`).
 

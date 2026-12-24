@@ -141,7 +141,7 @@ are run separately.
 | Layer | Tool | Result |
 |---|---|---|
 | Lint | Verilator `-Wall` | clean (23 Dec 2026) |
-| Compiler + reference model | pytest | 71 of 71 pass (23 Dec 2026; every program's load checked to replace the previous one) |
+| Compiler + reference model | pytest | 76 of 76 pass (24 Dec 2026; every program's load checked to replace the previous one; deadlines checked against earlier rules of the same state) |
 | Smoke test, plain Verilog | Icarus, IHP SRAM macro model | pass (8 Dec 2026): ID, 20 of 20 edges answered in 4 clock edges, 2 UART bytes correct with a 521-clock bit (520.8 nominal). Fails as it should with one synchronizer flop removed (20 errors) |
 | RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 126 of 126 pass in 29 modules (23 Dec 2026, `make verify`, with `test_reprogram`) |
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T, BMC, HDLC, Modbus RTU, LIN, DMX512, WS2812, IR NEC, Wiegand, MIDI, PULSEWIRE |
@@ -405,7 +405,7 @@ comparison could not see them; each fix below came with a test that does.
 | # | Defect | State |
 |---|---|---|
 | 1 | When two rules matched in one cycle, the loser's event was deleted with no flag | fixed (events kept and served next); `priority_lowest_index_first_none_lost` |
-| 2 | The compiler accepts a deadline the chip misses when a sibling rule matches at the same time | **open**: half fixed by 1; the deadline check must count sibling rules |
+| 2 | The compiler accepts a deadline the chip misses when a sibling rule matches at the same time | fixed 24 Dec 2026: the deadline check counts every earlier rule of the state that can match in the same cycle (2 cycles each if it stays, no bound if it is a level rule that stays, an assumption in the listing if it leaves); 3 new compiler tests fail on the old check, and one test program that hid the case now needs 120 ns, not 80. No program in `programs/` changed encoding |
 | 3 | A lost edge could go unreported | fixed: OVERRUN in every phase |
 | 4 | A host rule read or write during a fetch hung the running program | fixed: the host access waits for the fetch (at most 4 cycles) |
 | 5 | The I2C target ignored START in 7 of 12 states | fixed in `programs/i2c_target.rfx` |
@@ -417,16 +417,26 @@ comparison could not see them; each fix below came with a test that does.
 | 11 | Periodic timers drifted | fixed with `timer +=`; `deadline_relative_timers_do_not_drift` |
 | 12 | SPI speeds held only in short bursts (host link and FIFOs) | fixed: streaming host frames (10 TCK per byte) and the `last` tag; `test_stream.py`, including 24 bytes at 3.57 MHz in one frame |
 
+## Decided, not changed (24 Dec 2026)
+
+- **Slot TX while the lane is busy** stays a rule for programs to follow
+  (start a slot TX after `lane done`), as the frame buffer proof assumes.
+  An abort in the RTL would mean a new proof, new mutants and another
+  harden at 0.17 ns of setup slack, for a case no program in `programs/`
+  meets. The compiler does not check the rule.
+- **Trigger sources 29 to 31** stay free: the blind-protocol sweep did not
+  need a new source.
+- **No timing exception for the configuration registers.** The worst
+  setup paths start at the glitch filter configuration, which a program
+  never changes while it runs; declaring them false paths would raise the
+  reported slack from 0.19 to 0.35 ns (`hardening.md`). They meet timing
+  anyway, and the chip does not block such a write, so they stay timed.
+
 ## Next, in order
 
-1. A slot TX started while a frame is still going out lets that frame
-   take the slot's first bytes before `go` (a program rule for now, an
-   assumption of the frame buffer proof). Decide whether to make the slot
-   TX abort the lane at once, as a plain `lane tx` restarts it.
-2. Better random generator: in the 40-seed run a seed exercised a median of
+1. Better random generator: in the 40-seed run a seed exercised a median of
    9 of its 32 rules, and one exercised none (the program gets stuck in a
    state whose triggers never come). Bias next states towards unvisited
    states, include lane and frame-buffer traffic, and measure field coverage.
-3. Human review of the spec numbers in `checkers/` and of the bus models.
-4. The open review defect 2: the deadline check must count sibling rules.
-5. Real devices: the FPGA board against a PC's USB port and Ethernet NIC.
+2. Human review of the spec numbers in `checkers/` and of the bus models.
+3. Real devices: the FPGA board against a PC's USB port and Ethernet NIC.

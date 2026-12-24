@@ -114,7 +114,9 @@ the FIFO or the host's FBUF setting, from its first byte on. Start a slot
 TX with the lane idle (after `lane done`): unlike a plain `lane tx`, which
 restarts a running frame at once, a slot TX starts the lane only when its
 first byte arrives, and a frame still going out would take the slot's
-first bytes. The host stages packets in slots
+first bytes. This stays a rule for programs to follow (decided 24 Dec
+2026): an abort in the RTL would need a new frame buffer proof and another
+harden. The compiler does not check it; the frame buffer proof assumes it. The host stages packets in slots
 (ACK, NAK, DATA) and can rewrite a slot constant at run time when a DATA
 packet changes length; the rules pick the answer within the bus turnaround
 without the host (`test_frame.fbuf_rule_chosen_slots`).

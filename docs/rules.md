@@ -47,6 +47,10 @@ that never fires, so unprogrammed slots are harmless.
 | 14 | lane | | | busy | idle |
 | 15 | parity bit | | | odd number of 1s shifted | even |
 | 16..28 | pin 0..12 | rising edge | falling edge | level 1 | level 0 |
+| 29..31 | free | | | | |
+
+Codes 29 to 31 never fire. They were kept free for sources such as "lane
+sync found" or "frame buffer full"; no protocol written so far needed one.
 
 Edges and timer/host events are *events*: held across busy cycles, shown in
 one armed cycle. Levels are read live.

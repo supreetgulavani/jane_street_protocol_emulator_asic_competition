@@ -403,3 +403,10 @@ that share the rule memory, and stays as the host left it.
 - The reaction time is 4 cycles and the engine is busy for 6 cycles after a
   state change, which sets the fastest edges a program can follow (section 3).
 - The host port runs at up to clk / 8.
+- Write CHAN_CFG (open drain), FILTER and LANE_CFG only while the engine
+  is stopped. The chip does not block a write while it runs, but the
+  4-cycle proof assumes these do not change under a running program. A
+  load writes them after CTRL = SRST (section 7).
+- Start a slot TX only with the lane idle (`docs/lane.md`): a frame still
+  going out would take the slot's first bytes. The compiler does not check
+  this.
