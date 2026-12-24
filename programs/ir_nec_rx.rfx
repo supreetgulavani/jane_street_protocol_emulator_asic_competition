@@ -1,0 +1,74 @@
+# Infrared remote receiver, NEC protocol, behind an IR receiver module
+# (TSOP382xx type). The module removes the 38 kHz carrier and pulls its
+# output LOW while it sees a burst, so the line is active low. `invert` on
+# the pin (PIN_INV) flips it at the pad: the rules below read a burst (a
+# mark) as 1, in the protocol's own terms, and nothing else changes.
+#
+# A frame: a 9 ms mark and a 4.5 ms space (the leader), then 32 bits LSB
+# first (address, inverted address, command, inverted command), each a
+# 562.5 us mark and a 562.5 us space (0) or a 1687.5 us space (1), then a
+# final mark. A held button sends repeat codes: a 9 ms mark, a 2.25 ms
+# space and a final mark; they carry no data and are ignored.
+#
+# The bit is the length of the space, so each mark's end starts timer A at
+# the 0/1 threshold, and the next mark's start reads it. 8 ms does not fit a
+# 16-bit timer, so the compiler gives timer A a scale (TIMER_SCALE).
+#
+# Host: 4 bytes in the RX FIFO per frame, the last tagged `last`, then EVT;
+# it checks that bytes 1 and 3 are the inverses of bytes 0 and 2. A space
+# far too long (the remote went out of range mid-frame) raises ERROR and the
+# receiver waits for the next leader: the host drops the bytes of that frame.
+
+clock 60MHz
+bitorder lsb
+const LEAD_MIN = 8ms             # a leader mark is 9 ms; shorter is not a leader
+const RPT_MAX  = 3375us          # leader space: 4.5 ms for data, 2.25 ms for a repeat
+const T_BIT    = 1125us          # space: 562.5 us (0) is shorter, 1687.5 us (1) longer
+const T_LOST   = 2ms             # past the threshold: no mark for 3.1 ms, give up
+
+pin ir = in[0] invert            # the module's output: low during a burst
+
+state IDLE:
+  on ir rise: timer A = LEAD_MIN -> LEAD
+state LEAD:                      # in a mark that may be a leader
+  on ir fall if A running: -> IDLE
+  on ir fall: timer A = RPT_MAX -> LSPACE
+state LSPACE:
+  on ir rise if A running: -> IDLE          # a repeat code
+  on ir rise: cnt = 8 -> M0
+state M0:
+  on ir fall: timer A = T_BIT -> S0
+state S0:
+  on ir rise if A running: shift 0; cnt--; stop B -> M0 | cnt==0 -> D0
+  on ir rise: shift 1; cnt--; stop B -> M0 | cnt==0 -> D0
+  on timer A: timer B = T_LOST
+  on timer B: error -> IDLE
+state D0:
+  on always: store_rx; cnt = 8 -> M1
+state M1:
+  on ir fall: timer A = T_BIT -> S1
+state S1:
+  on ir rise if A running: shift 0; cnt--; stop B -> M1 | cnt==0 -> D1
+  on ir rise: shift 1; cnt--; stop B -> M1 | cnt==0 -> D1
+  on timer A: timer B = T_LOST
+  on timer B: error -> IDLE
+state D1:
+  on always: store_rx; cnt = 8 -> M2
+state M2:
+  on ir fall: timer A = T_BIT -> S2
+state S2:
+  on ir rise if A running: shift 0; cnt--; stop B -> M2 | cnt==0 -> D2
+  on ir rise: shift 1; cnt--; stop B -> M2 | cnt==0 -> D2
+  on timer A: timer B = T_LOST
+  on timer B: error -> IDLE
+state D2:
+  on always: store_rx; cnt = 8 -> M3
+state M3:
+  on ir fall: timer A = T_BIT -> S3
+state S3:
+  on ir rise if A running: shift 0; cnt--; stop B -> M3 | cnt==0 -> D3
+  on ir rise: shift 1; cnt--; stop B -> M3 | cnt==0 -> D3
+  on timer A: timer B = T_LOST
+  on timer B: error -> IDLE
+state D3:                        # the rise that ended bit 31 began the final mark
+  on always: store_rx_last; event -> IDLE

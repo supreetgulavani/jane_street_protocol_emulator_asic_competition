@@ -357,7 +357,9 @@ feature.
 | 11:8 | shift_meas | the measured interval reads `cycles >> shift_meas` |
 
 The compiler sets these from the program's units, so a program with long
-timeouts still fits 16-bit constants.
+timeouts still fits 16-bit constants. Programs that use it: `ir_nec_tx` and
+`ir_nec_rx` (the 9 ms leader), `wiegand_rx` (25 ms end of frame), all on
+timer A, and `modbus_rtu_rx` on timer B; the listing shows each scale.
 
 ### PIN_INV (33)
 
@@ -368,6 +370,8 @@ timeouts still fits 16-bit constants.
 
 For inverted lines (RS-232 levels through one transistor, active-low
 sensors, the other Manchester convention) without changing the program.
+In a program it is `invert` on a pin; `programs/ir_nec_rx.rfx` uses it for
+the active-low output of an IR receiver module.
 
 ## 7. Loading a program
 

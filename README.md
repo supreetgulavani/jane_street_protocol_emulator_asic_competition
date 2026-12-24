@@ -142,7 +142,7 @@ runs in lockstep on every clock edge.
 | Modbus RTU | `modbus_rtu_rx` | 8E1 frames ended by 3.5 characters of silence |
 | LIN | `lin_slave` | break detection, protected-ID match, the response |
 | DMX512, WS2812 | `dmx512`, `ws2812` | stage lighting and LED strips |
-| IR NEC, Wiegand | `ir_nec_tx`, `wiegand_rx` | 38 kHz carrier remote; 26-bit card reader |
+| IR NEC, Wiegand | `ir_nec_tx`, `ir_nec_rx`, `wiegand_rx` | a remote on a 38 kHz carrier, and its receiver behind an active-low IR module (pin inversion, scaled timer); a 26-bit card reader |
 | MIDI | the UART programs at 31 250 baud | |
 | BMC | `bmc_node` | a USB Power Delivery-style biphase-mark link |
 | PULSEWIRE | `pulsewire` | a protocol invented for this project, run on unchanged RTL ([docs/pulsewire.md](docs/pulsewire.md)) |

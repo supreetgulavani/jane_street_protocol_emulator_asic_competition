@@ -68,3 +68,34 @@ def carrier_hz(edges, us_per_cycle):
     inside = [e for e in edges if e * us_per_cycle <= first[1]]
     span = (inside[-1] - inside[0]) * us_per_cycle
     return (len(inside) - 1) / 2 / span * 1e6
+
+
+# The remote's side, for receiver tests: what an IR receiver module (the
+# TSOP382xx kind) puts out. The module strips the carrier and pulls its
+# output low for the length of each mark: active low.
+
+RPT_SPACE = 2250.0                                  # us, a repeat code's space
+
+
+def frame_marks(data):
+    """(mark_us, space_us) for one frame: the leader, 32 bits LSB first, the
+    final mark (its space is None)."""
+    bits = [(byte >> i) & 1 for byte in data for i in range(8)]
+    return [(LEAD, LSPC)] + [(T, 3 * T if b else T) for b in bits] + [(T, None)]
+
+
+def repeat_marks():
+    """A repeat code: the leader mark, a 2.25 ms space, the final mark."""
+    return [(LEAD, RPT_SPACE), (T, None)]
+
+
+def module_output(pairs, stretch_us=0.0):
+    """(level, us) runs of the module's output for these marks. Real modules
+    lengthen each mark by up to about 100 us and shorten the space after it
+    by as much; stretch_us does that."""
+    runs = []
+    for mark, space in pairs:
+        runs.append((0, mark + stretch_us))
+        if space is not None:
+            runs.append((1, space - stretch_us))
+    return runs
