@@ -148,6 +148,7 @@ are run separately.
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
 | Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass |
+| Simulation mutants (TIMER_SCALE, PIN_INV: logic outside the proofs) | `test/sim_mutate.py`, `make sim-mutate` | 12 of 12 bugs caught by the RTL suite (24 Dec 2026); the control (no change) passes `test_reconf` and the four protocol tests that use the features. See [Simulation mutants](#simulation-mutants) |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs 21 of the 28 modules on the netlist, leaving out `test_ir_nec`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi` (`test/Makefile`) |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
@@ -347,6 +348,37 @@ that lasts. Run 9 Dec 2026, Yices 2.8.0.
 
 The 2048-byte RX limit is proven but not covered: reaching it takes 2048
 pushes, beyond any bounded search; the cover point is a smaller frame.
+
+## Simulation mutants
+
+The proofs do not cover TIMER_SCALE and PIN_INV: the core proof starts at
+`reflex_core`, below the pad inversion in the top level, and it leaves
+TIMER_SCALE free but asserts nothing about how long a timer runs. `test/sim_mutate.py` (`make sim-mutate`) checks
+instead that the cocotb tests notice when that logic is wrong. Each mutant
+is one bug in a copy of `src/`. The directed tests in `test_reconf` run first;
+the protocol tests that use the feature (`test_ir_nec`, `test_wiegand`,
+`test_modbus` for the timers, `test_ir_nec_rx` for inversion) would run if
+those missed it. The control, with no change, must pass all of them.
+
+| Mutation | Caught by (24 Dec 2026) |
+|---|---|
+| S0 no change (control) | not caught, correctly: `test_reconf` and the four protocol tests pass |
+| S1 timers A and B take each other's shift | `timer_scale_multiplies_exactly`, `timer_scale_b_is_independent`, `scaled_periodic_timer_does_not_drift` |
+| S2 timer B ignores its shift | `timer_scale_b_is_independent` |
+| S3 constant shift loses its top bit (8 to 15 act as 0 to 7) | `timer_scale_multiplies_exactly`, `scaled_periodic_timer_does_not_drift` |
+| S4 timer loaded from the measure without the shift | `measure_scale_and_saturation` |
+| S5 capture not divided by the measure shift | `measure_scale_and_saturation` |
+| S6 TIMER_SCALE drops the measure field | `measure_scale_and_saturation` |
+| P1 inputs not inverted | `pin_inversion` |
+| P2 only the channels' inputs inverted, not `in[0..4]` | `pin_inversion` |
+| P3 `out[0..4]` not inverted | `pin_inversion` |
+| P4 push-pull channels not inverted | `pin_inversion` |
+| P5 open-drain channels inverted too | `pin_inversion` |
+| P6 input inversion takes the output field | `pin_inversion` |
+
+Every mutant was caught by the directed tests, so the protocol tests did
+not have to run on any of them. The run takes about 25 minutes, most of it
+the control.
 
 ## Bug log
 

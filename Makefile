@@ -9,6 +9,9 @@
 #   make formal    SymbiYosys proofs: core latency, lane, frame buffer (sby + Yices)
 #   make mutate    inject known bugs and check the proofs catch them
 #                  (ONLY=M core, ONLY=L lane, ONLY=F frame buffer)
+#   make sim-mutate  inject bugs into TIMER_SCALE and PIN_INV (outside the
+#                  proofs) and check the cocotb tests catch them
+#                  (ONLY=S timer scale, ONLY=P pin inversion)
 #   make synth     Yosys synthesis check + cell counts
 #   make gl        gate-level suite (needs test/gate_level_netlist.v and PDK_ROOT)
 #   make random    constrained-random programs in lockstep with the model
@@ -29,7 +32,7 @@ SEEDS    ?= 40
 CYCLES   ?= 20000
 SEED     ?= 1000
 
-.PHONY: lint sim smoke prog compiler formal mutate synth gl random verify verification regress harden clean
+.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl random verify verification regress harden clean
 
 lint:
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module $(TOP) $(SRC)
@@ -68,6 +71,9 @@ formal:
 mutate:
 	cd formal && $(PY) mutate.py $(ONLY)
 
+sim-mutate:
+	cd test && $(PY) sim_mutate.py $(ONLY)
+
 
 synth:
 	$(PY) scripts/synth.py
@@ -95,7 +101,7 @@ verify: lint compiler prog smoke sim formal random
 	@echo "  sim        RTL suite passes, lockstep with the reference model"
 	@echo "  formal     latency, lane and frame buffer proofs pass; non-vacuity confirmed"
 	@echo "  random     $(SEEDS) random programs x $(CYCLES) cycles, no mismatch"
-	@echo "  not run here: make mutate (about 30 min), make gl (needs a netlist), make synth"
+	@echo "  not run here: make mutate (about 30 min), make sim-mutate, make gl (needs a netlist), make synth"
 	@echo "========================================================================"
 
 verification: verify
