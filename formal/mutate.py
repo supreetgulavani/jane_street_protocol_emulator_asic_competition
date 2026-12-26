@@ -8,6 +8,7 @@ weak: this is how a vacuous or tautological property gets found.
 
     cd formal && python3 mutate.py [M|L]  (M core, L lane, F frame buffer, default all; proof first, then BMC from reset to confirm each catch; a few minutes with Yices)
 """
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +16,15 @@ import sys
 import tempfile
 from pathlib import Path
 R=Path(__file__).resolve().parent.parent
+# sby (and the solvers it calls) come from OSS CAD Suite. Use the usual
+# install when sby is not already on PATH, and stop at once if there is
+# none: without this every mutant would report TIMEOUT.
+_oss = Path.home()/'oss-cad-suite'/'bin'
+if not shutil.which('sby') and (_oss/'sby').exists():
+    os.environ['PATH'] = f"{_oss}{os.pathsep}{os.environ['PATH']}"
+if not shutil.which('sby'):
+    sys.exit("sby not found: put OSS CAD Suite on PATH "
+             "(export PATH=$HOME/oss-cad-suite/bin:$PATH)")
 # Each mutation: (file, original code, mutated code). Matching ignores
 # whitespace (indentation, tabs vs spaces, spacing around operators), so
 # re-indenting the RTL does not break this script. Each original must match
@@ -109,16 +119,22 @@ for name,(f,a,b,*sb) in muts.items():
     def sby(task):
         r=subprocess.run(['timeout','900','sby','-f',(sb or [CORE])[0],task],cwd=d/'formal',capture_output=True,text=True)
         out=r.stdout
-        return out, ([l for l in out.splitlines() if ' DONE (' in l] != []), ('DONE (PASS' in out)
+        done=[l for l in out.splitlines() if ' DONE (' in l] != []
+        if not done and r.returncode != 124:
+            # sby stopped without a result (tool or syntax error), not
+            # the 900 s limit: show why instead of calling it a timeout
+            tail=(out+r.stderr).strip().splitlines()[-5:]
+            print(f"    {task}: sby exit {r.returncode}: " + " | ".join(tail), flush=True)
+        return out, done, ('DONE (PASS' in out), r.returncode
     asserts=[]
-    out,done,passed=sby('prove')
+    out,done,passed,rc=sby('prove')
     if not done:
-        res='TIMEOUT'
+        res='TIMEOUT' if rc == 124 else 'ERROR'
     elif passed:
         res='NOT CAUGHT'
     else:
-        out,done,passed=sby('bmc')
-        res='TIMEOUT' if not done else ('unconfirmed' if passed else 'caught')
+        out,done,passed,rc=sby('bmc')
+        res=('TIMEOUT' if rc == 124 else 'ERROR') if not done else ('unconfirmed' if passed else 'caught')
         asserts=sorted(set(re.findall(r'failed assertion \S+ at (\S+?\.sv:\d+)',out)))
         step=re.search(r'failed assertion .* step (\d+)',out)
         if step: asserts.append(f"(step {step.group(1)} from reset)")
