@@ -93,8 +93,9 @@ each layer is there to catch what the others cannot.
    Verilog model of the SRAM macro by default. CI hardens the design with
    LibreLane, runs the Tiny Tapeout precheck, and runs the cocotb suite on
    the post-route netlist, lockstep included. Since 22 Dec that run leaves
-   out the seven slowest protocol programs (they took over half of a 4.5 h
-   run); the full suite last passed on the netlist at 26c4e10.
+   out the slowest protocol programs (they took over half of a 4.5 h run);
+   the full suite last passed on the netlist at 26c4e10. The modules left
+   out, and why, are in the gate-level row of the table below.
 
 8. **Honest bookkeeping.** Every bug found is logged with the layer that
    caught it (below). A score is kept per layer, including the
@@ -147,10 +148,10 @@ are run separately.
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T, BMC, HDLC, Modbus RTU, LIN, DMX512, WS2812, IR NEC, Wiegand, MIDI, PULSEWIRE |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
-| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass. Re-run 26 Dec 2026 on the same RTL: same result |
 | Simulation mutants (TIMER_SCALE, PIN_INV: logic outside the proofs) | `test/sim_mutate.py`, `make sim-mutate` | 12 of 12 bugs caught by the RTL suite (24 Dec 2026); the control (no change) passes `test_reconf` and the four protocol tests that use the features. See [Simulation mutants](#simulation-mutants) |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
-| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs 21 of the 28 modules on the netlist, leaving out `test_ir_nec`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi` (`test/Makefile`) |
+| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added; before that 21 modules, 108 of 108 pass at 199bdec, 1 h 36 min). Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
 | Coverage numbers | | not measured |
 
