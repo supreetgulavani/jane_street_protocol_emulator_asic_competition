@@ -18,7 +18,7 @@ language see [compiler.md](compiler.md).
 | Item | Value |
 |---|---|
 | Process | IHP SG13CMOS5L, Tiny Tapeout, 8 × 4 tiles (1724 × 711 µm) |
-| Clock | 60 MHz (16.67 ns); signoff at every corner, worst setup slack 0.17 ns (slow, 1.08 V, 125 °C) |
+| Clock | 60 MHz (16.67 ns); signoff at every corner, worst setup slack 0.19 ns (slow, 1.08 V, 125 °C; 199bdec), fmax 60.7 MHz |
 | Reaction time | 4 clock cycles from a pin edge to the response on a pin (66.7 ns at 60 MHz), proven for every program |
 | Rule memory | 64 states × 4 rules × 64 bits, in a 256 × 64 SRAM macro |
 | Frame buffer | 2 KB, in a second 256 × 64 SRAM macro |

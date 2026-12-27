@@ -3,12 +3,15 @@
 # REFLEX: a reactive rule engine for protocols
 
 REFLEX is a chip that becomes whichever serial protocol you load into it. It
-has no CPU and no fixed protocol blocks. It holds a table of rules of the
+has no CPU, and each protocol is a program. It holds a table of rules of the
 form *when this pin or timer event happens, do these pin, data and timer
 actions, and go to that state*. It checks every rule of the current state in
 parallel on every clock cycle. The time from a pin edge to the response on
 another pin is therefore always the same: **4 clock cycles** (66.7 ns at
-60 MHz). This is proven formally for every possible program.
+60 MHz). This is proven formally for every possible program. The rules
+decide what happens on the wire and when; for the fast protocols, a serial
+lane set up by the program does the bit-level work (line codes, bit
+stuffing, CRC, HDLC flags, the USB end of packet).
 
 The same silicon runs, among others, UART, SPI, I2C, 1-Wire, JTAG, SWD,
 PS/2, CAN, low-speed USB, 10BASE-T Ethernet, HDLC, Modbus RTU and LIN. It
@@ -19,9 +22,11 @@ chip is made.
 - Process: IHP SG13CMOS5L, Tiny Tapeout, 8×4 tiles, 60 MHz
 - Memories: two SRAM macros, one for the rules (64 states × 4 rules) and one
   for a 2 KB frame buffer
-- Hardened: 22 084 standard cells, 41.2% of the area. Every check passes:
-  precheck, routing, gate-level simulation, and setup and hold timing at
-  every corner.
+- Hardened: 22 084 standard cells, 41.2% of the area. Precheck (full DRC),
+  LVS and routing pass; setup and hold timing are met at every corner, with
+  0.19 ns of setup slack at the slow corner; the gate-level suite passes on
+  the netlist. The flow's slew and capacitance warnings on the SRAM pins,
+  and why they are left, are in [docs/hardening.md](docs/hardening.md).
 
 ## Why a rule engine
 
@@ -187,6 +192,43 @@ same behaviour.
 **Not covered:** analogue behaviour on real wires, and results on real
 devices. The FPGA build runs ([fpga/](fpga/)), but board results are not
 recorded yet.
+
+## Limits
+
+- **One protocol at a time.** One program is loaded at a time, and loading
+  another replaces it: the load rewrites every register a program depends
+  on. A program has 64 states of 4 rules, 16 constants and 2 timers; the
+  largest here, the SWD probe, uses 41 of the 64 states. The program sits in
+  SRAM, which does not survive deselecting the design on a Tiny Tapeout
+  board, so load it after selecting the design.
+- **Speed.** A rule that changes state keeps the engine busy for 6 cycles,
+  one that stays for 1, so protocols that take a rule per bit top out at
+  about 5 MHz SCLK for an SPI target and 6 Mbaud for a UART. Faster bits go
+  through the serial lane: 10BASE-T's 10 Mbit/s Manchester runs there at
+  3 cycles per half bit.
+- **The line codes are a fixed set:** NRZ, NRZI, Manchester and biphase
+  mark, with the stuffing and CRC modes in LANE_CFG. 8b/10b, 128b/130b,
+  multi-level signalling and anything that needs a SerDes are out of reach.
+  PCIe and CXL are the clearest case: 2.5 to 32 Gbit/s per lane, about a
+  thousand times past the lane. Their management side is in reach: MCTP
+  over SMBus runs on an I2C-class bus.
+- **Clock.** A program names its clock; the compiler derives every timer
+  from it and checks every deadline, so whether a protocol still fits at a
+  lower clock is one compile away. 10BASE-T needs the full 60 MHz. Setup
+  slack at the slow corner (1.08 V, 125 °C) is 0.19 ns, an fmax of
+  60.7 MHz; 96 MHz at the typical corner.
+- **Rules the host must keep,** which the chip does not enforce: the host
+  port clock (TCK) at most clk/8; CHAN_CFG, FILTER and LANE_CFG written only
+  while the engine is stopped; a slot TX started only with the lane idle
+  ([docs/datasheet.md](docs/datasheet.md) section 8).
+- **Pins and parts.** 5 inputs, 5 outputs and 8 bidirectional channels at
+  the board's 3.3 V; no program here uses more than 7. Some protocols need
+  parts on a Pmod: resistors for low-speed USB, magnetics and a comparator
+  for 10BASE-T, a transceiver for CAN ([docs/info.md](docs/info.md)).
+- **Area.** 41% of the 8×4 tiles holds cells; the rest is routing room. At
+  a higher placement density the router failed on Metal3 over the SRAMs
+  ([docs/hardening.md](docs/hardening.md)), so this tile size leaves no
+  room for large hardware additions.
 
 ## Try it
 
