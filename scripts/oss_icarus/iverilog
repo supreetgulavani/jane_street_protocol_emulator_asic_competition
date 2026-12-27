@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# OSS CAD Suite's Icarus, run without the suite's own wrapper. That wrapper
+# sets PYTHONHOME to the suite's Python, so cocotb under any other Python
+# (the repo .venv) fails with "Failed to import encodings module".
+# `make gl` uses this when the system Icarus is older than 13.
+# vvp is a link to this file; the name it is called by picks the binary.
+T="${OSS_CAD_SUITE:-$HOME/oss-cad-suite}"
+exec "$T"/lib/ld-linux-x86-64.so.2 --inhibit-cache --inhibit-rpath "" \
+     --library-path "$T"/lib "$T"/libexec/"$(basename "$0")" "$@"

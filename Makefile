@@ -13,7 +13,8 @@
 #                  proofs) and check the cocotb tests catch them
 #                  (ONLY=S timer scale, ONLY=P pin inversion)
 #   make synth     Yosys synthesis check + cell counts
-#   make gl        gate-level suite (needs test/gate_level_netlist.v and PDK_ROOT)
+#   make gl        gate-level suite on test/gate_level_netlist.v (checks what it
+#                  needs first; about 4 h locally, COCOTB_TEST_MODULES=... for a subset)
 #   make random    constrained-random programs in lockstep with the model
 #                  (SEEDS=40 CYCLES=20000 SEED=1000 by default; any can be set)
 #   make verify    everything that checks the design, in order: lint, compiler
@@ -78,9 +79,32 @@ sim-mutate:
 synth:
 	$(PY) scripts/synth.py
 
+# Local gate-level run (CI runs the same through tt-gds-action/gl_test).
+# Checks first what it needs: cocotb (the repo .venv), the netlist, the PDK
+# and Icarus 13 or newer. With Icarus 12 the netlist outputs stay X from
+# the first cycle, so an older Icarus falls back to OSS CAD Suite's, run
+# through scripts/oss_icarus. PDK_ROOT defaults to the ciel install of
+# ihp-sg13cmos5l under ~/.ciel when there is exactly one.
+GL_PDKS     := $(wildcard $(HOME)/.ciel/ciel/ihp-sg13/versions/*/ihp-sg13cmos5l)
+GL_PDK_ROOT := $(or $(PDK_ROOT),$(if $(filter 1,$(words $(GL_PDKS))),$(patsubst %/,%,$(dir $(GL_PDKS)))))
+GL_ICARUS   := $(or $(ICARUS_BIN_DIR),$(if $(wildcard /usr/bin/vvp),/usr/bin))
+OSS_CAD     ?= $(HOME)/oss-cad-suite
+
 gl:
-	$(MAKE) -C test clean
-	$(MAKE) -C test GATES=yes
+	@command -v cocotb-config >/dev/null 2>&1 || { echo "make gl: cocotb not found: source .venv/bin/activate"; exit 1; }
+	@test -f test/gate_level_netlist.v || { echo "make gl: no test/gate_level_netlist.v. Copy the netlist of a CI harden:"; \
+	  echo "  gh run download <gds run id> -n tt_submission -D /tmp/sub"; \
+	  echo "  cp /tmp/sub/tt_submission/$(TOP).v test/gate_level_netlist.v"; exit 1; }
+	@test -n "$(GL_PDK_ROOT)" -a -d "$(GL_PDK_ROOT)/ihp-sg13cmos5l" || { echo "make gl: set PDK_ROOT to the directory that holds ihp-sg13cmos5l"; exit 1; }
+	@d="$(GL_ICARUS)"; v=""; [ -n "$$d" ] && v=$$("$$d"/iverilog -V 2>/dev/null | sed -n '1s/^Icarus Verilog version \([0-9]*\).*/\1/p'); \
+	if [ "$${v:-0}" -lt 13 ]; then \
+	  if [ -x "$(OSS_CAD)/libexec/vvp" ]; then \
+	    echo "make gl: Icarus $${v:-not found} is older than 13 (X on the netlist), using OSS CAD Suite's"; \
+	    d="$(CURDIR)/scripts/oss_icarus"; \
+	  else echo "make gl: needs Icarus 13 or newer (12 leaves the netlist outputs X); set ICARUS_BIN_DIR"; exit 1; fi; \
+	fi; \
+	$(MAKE) -C test clean && \
+	OSS_CAD_SUITE="$(OSS_CAD)" $(MAKE) -C test GATES=yes PDK_ROOT="$(GL_PDK_ROOT)" ICARUS_BIN_DIR="$$d"
 	cd test && $(PY) -m cocotb_tools.check_results results.xml
 
 random:

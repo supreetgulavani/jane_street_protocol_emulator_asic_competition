@@ -117,7 +117,7 @@ on the board are not recorded here.
 | Purpose | Tool | Version used here | Run with |
 |---|---|---|---|
 | Lint | Verilator `--lint-only -Wall` | 5.055 (devel) | `make lint` |
-| RTL and gate-level simulation | Icarus Verilog | 12.0 (local; CI installs its own) | `make sim`, `make gl` |
+| RTL and gate-level simulation | Icarus Verilog | RTL: 12.0 (local). Gate level: 13 in CI; 14 (OSS CAD Suite) locally, because with 12 the netlist outputs stay X from the first cycle. `make gl` checks the version and falls back to OSS CAD Suite's | `make sim`, `make gl` |
 | Testbench, bus models, lockstep | cocotb, Python | cocotb 2.1.0.dev0, Python 3.11 | `make sim` |
 | Smoke test without Python | plain Verilog testbench, Icarus (`test/smoke/tb_smoke.v`) | Icarus 12.0 | `make smoke` |
 | Golden reference model | `compiler/reflex_c/model.py` (cycle-accurate Python model of the chip) | this repository | in every cocotb test |
