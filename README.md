@@ -184,7 +184,9 @@ to catch what the others miss:
 6. **Gate level.** The cocotb suite runs on the post-route netlist in CI,
    with the IHP SRAM model.
 7. **Code coverage.** Run under Verilator, the suite reaches 97.9% of the
-   RTL's lines and 96.9% of its branches; what it misses is listed.
+   RTL's lines and 96.9% of its branches; functional coverage, sampled
+   from the reference model, hits 166 of 181 feature bins. What each
+   misses is listed.
 
 The bug log keeps a score per layer. Most bugs were in programs, bus models
 and the proofs. The frame buffer proof found the only two design errors in

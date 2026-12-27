@@ -16,7 +16,9 @@
 #   make gl        gate-level suite on test/gate_level_netlist.v (checks what it
 #                  needs first; about 4 h locally, COCOTB_TEST_MODULES=... for a subset)
 #   make coverage  code coverage: the RTL suite under Verilator (about 30 min);
-#                  summary of src/, never-run lines in build/cov_annotated
+#                  summary of src/, never-run lines in build/cov_annotated,
+#                  plus functional coverage (build/fcov.json)
+#   make fcov      functional coverage alone, on the Icarus RTL run
 #   make random    constrained-random programs in lockstep with the model
 #                  (SEEDS=40 CYCLES=20000 SEED=1000 by default; any can be set)
 #   make verify    everything that checks the design, in order: lint, compiler
@@ -35,7 +37,7 @@ SEEDS    ?= 40
 CYCLES   ?= 20000
 SEED     ?= 1000
 
-.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl coverage random verify verification regress harden clean
+.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl coverage fcov random verify verification regress harden clean
 
 lint:
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module $(TOP) $(SRC)
@@ -113,16 +115,28 @@ gl:
 # needs; OSS CAD Suite's by default) with line, branch, expression and
 # toggle coverage. Writes build/coverage.dat, an annotated copy of every
 # source in build/cov_annotated (never-run lines marked %000000) and prints
-# the src/ summary.
+# the src/ summary. The same run collects functional coverage from the
+# reference model (test/fcov.py) into build/fcov.json and prints it.
 VLT_DIR ?= $(OSS_CAD)/bin
 coverage:
 	@command -v cocotb-config >/dev/null 2>&1 || { echo "make coverage: cocotb not found: source .venv/bin/activate"; exit 1; }
 	@test -x "$(VLT_DIR)/verilator" || { echo "make coverage: no Verilator in $(VLT_DIR); set VLT_DIR (5.036 or newer)"; exit 1; }
-	cd test && COMPILE_ARGS="--coverage --timing -Wno-fatal" $(MAKE) SIM=verilator VERILATOR_BIN_DIR="$(VLT_DIR)" SIM_BUILD=sim_build/cov
+	@mkdir -p build && rm -f build/fcov.json
+	cd test && COMPILE_ARGS="--coverage --timing -Wno-fatal" REFLEX_FCOV="$(CURDIR)/build/fcov.json" \
+	  $(MAKE) SIM=verilator VERILATOR_BIN_DIR="$(VLT_DIR)" SIM_BUILD=sim_build/cov
 	cd test && $(PY) -m cocotb_tools.check_results results.xml
-	@mkdir -p build && mv test/coverage.dat build/coverage.dat
+	mv test/coverage.dat build/coverage.dat
 	"$(VLT_DIR)/verilator_coverage" --annotate build/cov_annotated build/coverage.dat
 	$(PY) scripts/coverage_summary.py build/coverage.dat
+	$(PY) scripts/fcov_report.py build/fcov.json
+
+# Functional coverage alone, on the usual RTL run (Icarus).
+fcov:
+	@mkdir -p build && rm -f build/fcov.json
+	$(MAKE) -C test clean
+	REFLEX_FCOV="$(CURDIR)/build/fcov.json" $(MAKE) -C test
+	cd test && $(PY) -m cocotb_tools.check_results results.xml
+	$(PY) scripts/fcov_report.py build/fcov.json
 
 random:
 	rm -f test/results.xml test/random_summary.txt

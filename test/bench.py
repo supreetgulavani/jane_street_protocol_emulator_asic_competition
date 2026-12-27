@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from reflex_c import isa as I  # noqa: E402
 from reflex_c.model import Model  # noqa: E402
+import fcov  # noqa: E402
 
 CLK_PS = 16666        # 60 MHz (60.002 MHz: cocotb needs an even number of 1 ps steps)
 TCK_HALF = 4          # clk cycles per TCK half period
@@ -42,6 +43,7 @@ class Bench:
         self.fired = []           # (cycle, state, rule) from the model
         self.record_fired = False
         self._mon = None
+        self.fcov = fcov.get()    # functional coverage, when REFLEX_FCOV is set
 
     # ------------------------------------------------------------- plumbing
     def _apply(self):
@@ -106,6 +108,8 @@ class Bench:
                     f"(model state {m.state}, phase {m.phase}, host bit {m.bitcnt}, "
                     f"last read addr {m.shin & 0x7F if m.bitcnt >= 8 else None})")
             m.step(int(dut.ui_in.value), int(dut.uio_in.value))
+            if self.fcov is not None:
+                self.fcov.sample(m)
             if self.record_fired and m.fired is not None:
                 self.fired.append((self.cycles,) + m.fired)
 

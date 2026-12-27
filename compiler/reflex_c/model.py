@@ -117,6 +117,9 @@ class Model:
         self.ld_next = self.skip = self.pres_v = 0
         # bookkeeping for tests (not architectural state)
         self.fired = None      # (state, rule) matched in the last step, or None
+        self.fired_word = None # the rule word that matched, or None
+        self.n_hits = 0        # how many of the state's rules matched in the last step
+        self.executed = None   # (word, state, next, alt taken, sample) of an EXEC this step
 
     # outputs
     @property
@@ -220,6 +223,7 @@ class Model:
     # `x` holds this cycle's combinational signals.
     def step(self, ui_in, uio_in):
         n, x = _Next(self), _Wires()
+        self.executed = None
         x.pins_in = ((uio_in & 0xFF) | (((ui_in >> 3) & 0x1F) << 8)) ^ self.inv_in
         x.host_in = ui_in & 7
         self._host(n, x)
@@ -364,6 +368,8 @@ class Model:
             keep &= ~s._event(s.cache[x.sel_rule])
         x.keep = keep
         s.fired = (s.state, x.sel_rule) if x.fire else None
+        s.fired_word = s.cache[x.sel_rule] if x.fire else None
+        s.n_hits = len(hits)
 
     # sequencer (src/reflex_seq.sv): FETCH 4 words, READY, EXEC
     def _sequencer(self, n, x):
@@ -391,6 +397,7 @@ class Model:
             s._exec_pins(n, x, f)
             s._exec_timer(n, x, f)
             n.state = nxt
+            s.executed = (s.act, s.state, nxt, x.alt, x.smp)
             if nxt != s.state:
                 n.phase = I.PH_FETCH
                 n.fcnt = 0
@@ -484,6 +491,7 @@ class Model:
             if f["f_halt"]:
                 n.run = 0
         n.stepping = 1 if x.step_p else 0
+        x.alt = bool(alt)
         return (base | 1) if alt else base
 
     # EXEC: the two pin actions (src/reflex_io.sv)
@@ -1170,6 +1178,7 @@ class Frame:
             setattr(self, r, 0)
         self.mem = [0] * I.FBUF_SIZE
         self.nxt = None
+        self.req = (False,) * 5
 
     # outputs from the current registers
     def b_empty(self):
@@ -1204,6 +1213,8 @@ class Frame:
         g_t = not g_rule and not g_w and F.treq
         g_hw = not g_rule and not g_w and not g_t and F.hwpend
         g_hr = not g_rule and not g_w and not g_t and not g_hw and F.hrreq
+        # bookkeeping for tests: who asked for the memory this cycle
+        self.req = (g_rule, bool(F.wpend), bool(F.treq), bool(F.hwpend), bool(F.hrreq))
         ren = wen = 0
         addr = din = 0
         if g_rule:

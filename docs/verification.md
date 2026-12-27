@@ -110,7 +110,7 @@ framing, timer arithmetic, data-path ops and the compiler by proof (tested
 only); the lane's bit timing and Manchester receive decoding by proof (the
 lane proof covers what is sent and the bit stream after decoding). Code
 coverage of the RTL suite is measured (see [Code coverage](#code-coverage)):
-97.9% of lines, 96.9% of branches; functional coverage is not measured yet.
+97.9% of lines, 96.9% of branches; functional coverage, 166 of 181 bins.
 The FPGA build and a simulation of the board path exist (`fpga/`); results
 on the board are not recorded here.
 
@@ -154,10 +154,10 @@ are run separately.
 | Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass. Re-run 26 Dec 2026 on the same RTL: same result |
 | Simulation mutants (TIMER_SCALE, PIN_INV: logic outside the proofs) | `test/sim_mutate.py`, `make sim-mutate` | 12 of 12 bugs caught by the RTL suite (24 Dec 2026); the control (no change) passes `test_reconf` and the four protocol tests that use the features. See [Simulation mutants](#simulation-mutants) |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
-| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added; before that 21 modules, 108 of 108 pass at 199bdec, 1 h 36 min). Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
+| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added): 109 of 109 pass at ebcd922 (27 Dec 2026), 2 h 01 min on the runner. Before that 21 modules, 108 of 108 at 199bdec, 1 h 36 min. Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
 | Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 27 Dec 2026, RTL of 26c4e10: the suite passes under Verilator too (127 of 127 in 30 modules). Over `src/`: line 97.9% (522 of 533), branch 96.9% (623 of 643), expression 88.9% (908 of 1 021), toggle 86.3% (11 142 of 12 904). See [Code coverage](#code-coverage) |
-| Functional coverage | | not measured |
+| Functional coverage (bins sampled from the reference model) | `test/fcov.py`, `scripts/fcov_report.py`, `make fcov` (also in `make coverage`) | 27 Dec 2026: 166 of 181 bins (91.7%) over the RTL suite, 17 of 23 groups complete. See [Functional coverage](#functional-coverage) |
 
 `cocotbext-uart/spi/i2c` were not used; the bus models are small and written
 here from the specifications.
@@ -425,6 +425,48 @@ None of these lines is exercised by a passing test, so they are checked
 only by the proofs that cover them (the lane's CRC and stuffing, the frame
 buffer's ports) or not at all. Directed tests for the receive errors and
 the CAN stuff bit after the CRC are the cheapest to add.
+
+## Functional coverage
+
+Code coverage says which lines ran; functional coverage says which
+features the tests used. The reference model decodes every rule the chip
+matches and executes, so `test/fcov.py` samples it on every cycle of the
+lockstep run (only when `REFLEX_FCOV` names an output file) and counts 181
+bins in 23 groups. `scripts/fcov_report.py` merges the files and lists the
+bins no test hit. Random programs also use reserved field values (lane
+operation 7, for example); those are counted apart and are not bins.
+
+| Group | Bins | Hit |
+|---|---|---|
+| Trigger source and edge | 30 | 26 |
+| Trigger pin | 13 | 13 |
+| Qualifier | 9 | 8 |
+| Timer condition, matching priority (rule 0 to 3 wins, two or more match) | 9 | 9 |
+| Actions: both pin actions, data op, sample source, counter op, timer op | 44 | 44 |
+| Next state (stay, move, call, return), each alternate condition taken and not taken, the four flags | 14 | 14 |
+| Lane and frame-buffer ops | 9 | 9 |
+| Lane TX and RX: line code, stuffing, end pattern | 19 | 18 |
+| Lane CRC: width class, reflected, inverted | 6 | 5 |
+| Frame-buffer contention: two ports asking in the same cycle | 10 | 2 |
+| FIFO full, every error bit | 7 | 7 |
+| Options: glitch filter, pin inversion, the three timer scales, both pass-through routes, open drain, bit order | 11 | 11 |
+| **All** | **181** | **166 (91.7%)** |
+
+Not hit, by kind:
+
+- **Trigger kinds no program uses:** "timer A running" and "timer B
+  running" as triggers, "TX FIFO not empty" low (as a trigger and as a
+  qualifier), "lane busy" high. The random generator does not reach them
+  either (Next, item 1).
+- **Lane options no program uses:** a lane CRC of 8 bits or fewer (USB's
+  CRC-5 is not done on the lane in `usb_device`), and stuffing mode 3, HDLC
+  flags, on TX (HDLC TX uses plain ones stuffing). The lane proof covers
+  both: CRC width 5 and every stuffing mode are among its cover points.
+- **Frame-buffer contention:** only RX write with TX read, and a rule
+  access with a host write, met in the same cycle. The frame-buffer proof
+  covers the arbitration for every combination (no byte lost or invented,
+  every host request served within 6 cycles), so the other 8 pairs are
+  covered by proof, not by simulation.
 
 ## Bug log
 
