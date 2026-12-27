@@ -1,7 +1,86 @@
 # Hardening REFLEX
 
-**Status: hardened with both SRAMs at 60 MHz (6 Dec 2026, commit 25a591c, on
-Actions), CAN lane additions included.** Precheck passes every check (full
+**Status: hardened with both SRAMs at 60 MHz (latest 24 Dec 2026, commit
+199bdec, on Actions; the hardware inputs are those of 26c4e10, 21 Dec).**
+Precheck passes every check (full KLayout DRC); LVS and antenna pass;
+detailed routing is clean. 22 084 standard cells, 41.2% of the 8x4 tile.
+The flow's power estimate is 10.8 mW. The gate-level suite passes on the
+netlist (full suite at 26c4e10, the CI subset since; see
+`docs/verification.md`).
+
+## Sign-off numbers (199bdec)
+
+| Corner | Setup slack | Hold slack | fmax |
+|---|---|---|---|
+| slow (1.08 V, 125 °C) | 0.19 ns | 0.52 ns | 60.7 MHz |
+| typical (1.20 V, 25 °C) | 6.26 ns | 0.27 ns | 96.1 MHz |
+| fast (1.32 V, −40 °C) | 9.76 ns | 0.12 ns | 144.8 MHz |
+
+No setup or hold violations at any corner. The clock is 60 MHz
+(16.667 ns).
+
+**Setup margin.** 0.19 ns at the slow corner leaves 0.7 MHz above
+60 MHz. The worst path runs from the glitch filter's configuration
+(`cfg_filter`) through a pin's trigger match and rule selection into the
+action register (`a_alt_cond`). About 300 of the 1 000 worst paths start
+at a configuration flop. A program never changes these while it runs (the
+host writes CHAN_CFG, FILTER and LANE_CFG only while stopped,
+`docs/datasheet.md` section 8). With all 51 configuration flops excluded
+the worst slack is 0.35 ns, from a pin synchronizer through the same
+trigger and rule logic. That is the margin on paths that switch in use.
+The paths were not declared false in the SDC (decided 24 Dec): they meet
+timing as they are, and the chip does not block a host write to FILTER
+while it runs.
+
+**Why the slack is that small.** The resizer repairs a setup path only
+until its slack clears a margin, and `src/config.json` leaves the
+margins at LibreLane's defaults: `PL_RESIZER_SETUP_SLACK_MARGIN` 0.05 ns
+after placement and `GRT_RESIZER_SETUP_SLACK_MARGIN` 0.025 ns after
+global routing. Timing repair after global routing
+(`RUN_POST_GRT_RESIZER_TIMING`) is off. So the flow stops improving a
+path once it passes by a few tens of picoseconds, and what is left after
+detailed routing is 0.19 ns. A harden with a larger margin would show
+how much more the same logic can give; it has not been run. Only the
+hold margins are set (0.1 and 0.05 ns).
+
+**Run-to-run variation.** The same inputs do not always give the same
+layout. 26c4e10, 1f016f5 and 6f90b50 came out identical (0.17 ns,
+1 196 503 µm of wire). f431cba and 199bdec, with the same hardware inputs,
+came out at 0.19 ns and 1 196 551 µm. They differ from detailed routing
+on, which runs multithreaded. Different placements of the same netlist
+have moved the slack by 1 to 2 ns (history below).
+
+**Slew, capacitance and fanout flags.** None fails the flow or the
+precheck.
+
+| Check | Slow | Typical | Fast | Where |
+|---|---|---|---|---|
+| Max slew (limit 0.595 ns on SRAM inputs) | 48 | 17 | 8 | slow: frame-buffer SRAM `A_BM` 40, `A_DIN` 6, `A_WEN` 1; rule SRAM `A_DIN` 1 |
+| Max capacitance (limit 0.064 pF on SRAM outputs) | 19 | 22 | 24 | SRAM `A_DOUT`: rule SRAM 12, frame buffer 7 (slow) |
+| Max fanout (limit 8) | 1 | 1 | 1 | one standard-cell net, fanout 9 |
+
+- **Slew.** The worst is 0.92 ns on the frame buffer's `A_BM[0..7]`, against
+  the macro's 0.595 ns limit. Each byte enable drives the 8 mask pins of its
+  byte, spread across the macro. Past 0.595 ns the macro's timing tables are
+  extrapolated.
+- **Capacitance.** The SRAM outputs drive up to 0.083 pF of wire and pins.
+- **Why neither is a timing risk.** Every path into and out of both macros
+  has 8 to 13 ns of setup slack at the slow corner. The extrapolation would
+  have to be wrong by several nanoseconds to matter.
+- **Why they were left.** The fix, buffering the mask and output nets, means
+  repair after routing. That reshuffled routing on 4 Dec (below).
+
+**Power grid count.** The metrics list 12 448 "power grid violations" (6 381
+on VPWR, 6 067 on VGND). They are counted at power-grid generation (step
+21, `generatepdn`), before `Project.ExtendPowerStripes` connects the macro
+stripes. The IR-drop step after routing (step 58) reports "All shapes on net
+VPWR are connected" and the same for VGND, with a worst drop of 0.15 mV on
+VPWR. LVS passes.
+
+## History
+
+**First full harden: 6 Dec 2026, commit 25a591c, on Actions.** Hardened with
+both SRAMs at 60 MHz, CAN lane additions included. Precheck passes every check (full
 KLayout DRC included). LVS and antenna pass; detailed routing is clean.
 Timing at 16.667 ns: worst setup slack 3.39 ns (slow corner; 8.23 ns
 typical), worst hold slack 0.10 ns (fast), no violations. 20 907 standard
@@ -16,7 +95,8 @@ and in the netlist the two outputs need not switch in the same instant; the RTL
 switches both at once. JTAG samples on the rising edge, so the model now
 checks setup before it and hold (100 ns) after it instead.
 
-Latest harden (21 Dec, 26c4e10: HDLC flags on lane RX, parity bit):
+Harden of 21 Dec (26c4e10: HDLC flags on lane RX, parity bit; the last
+hardware change):
 precheck (full KLayout DRC), LVS and routing pass; 22 084 standard cells,
 41.2%; worst setup slack 0.17 ns, worst hold slack 0.12 ns, no violations.
 The worst path runs from the glitch filter's configuration (`cfg_filter`)
@@ -26,13 +106,6 @@ chain of 7 `buf_1`. Its full gate-level suite passed (125 of 125). Later
 commits change docs, tests and programs only, apart from the chip art below,
 which was added and taken out again: the hardware inputs are those of 26c4e10,
 and the harden of 1f016f5 (art removed) came out the same in every number.
-Of the 1 000 worst setup paths of f431cba, about 300 start at `cfg_filter`,
-including the worst. A program never changes it while it runs, so these
-paths could be declared false; with all 51 configuration flops excluded the
-worst slack is 0.35 ns, from a pin synchronizer through the same trigger and
-rule logic. The constraint was not added (decided 24 Dec): the paths meet
-timing as they are, and the chip does not block a host write to FILTER
-while it runs.
 Where each module was placed: [module_map.png](module_map.png)
 (`scripts/module_map.py`).
 
@@ -53,7 +126,8 @@ path bug 20 added from the rule's action into the lane's buffer select),
 2.16 ns (eaedd90, batch 1), 1.13 ns (2249c41, BMC; the action
 register path again), 0.17 ns (26c4e10, HDLC flags and parity; the action
 register path, from `cfg_filter`), 1.30 ns (7396389, chip art, since removed; the action register
-path, from a pin's synchronizer). At 856c10c the worst path ran from the host port's state through rule selection to the
+path, from a pin's synchronizer), 0.17 ns (1f016f5, 6f90b50), 0.19 ns
+(f431cba, 199bdec; same inputs, see Run-to-run variation). At 856c10c the worst path ran from the host port's state through rule selection to the
 action register: `fire` and `fire_idx` load all 49 action bits, and the
 placement repair buffers that fanout as a chain of 13 `buf_1` (about 5 ns).
 Slack moves by 1 to 2 ns between placements of the same netlist.
@@ -64,7 +138,8 @@ weak gate, and setup failed by 1.04 ns; `DESIGN_REPAIR_MAX_WIRE_LENGTH` 400
 (every longer wire is buffered in the post-placement repair; the default 0 never
 does) and `PL_TIMING_DRIVEN` fixed it, both before global routing.
 
-Left over, none of which fails the flow or the precheck:
+Slew and capacitance flags in the early hardens (the current counts are
+in Sign-off numbers above):
 
 - **Max slew, 42 pins at the slow corner (44 on 5 Dec, 59 on 4 Dec), all SRAM inputs** (no
   standard cell left): 40 on the frame buffer's `A_BM`, 4 on `A_DIN`; on 4 Dec
