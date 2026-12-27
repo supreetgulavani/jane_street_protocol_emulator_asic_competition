@@ -12,7 +12,7 @@ import cocotb
 from cocotb.triggers import Lock, Timer
 from cocotb.utils import get_sim_time
 
-from bench import Bench, program
+from bench import CLOCK_HZ, Bench, program
 from models import eth as E
 from reflex_c import isa as I
 
@@ -187,7 +187,7 @@ async def eth_link_timing_real(dut):
     first real pulse on the wire after 8 ticks."""
     img = program("eth_10baset.rfx")
     c = dict(zip(img.const_names, img.consts))
-    tick_ms = c["T_TICK"] / 60e3
+    tick_ms = c["T_TICK"] / (CLOCK_HZ / 1e3)
     period = tick_ms * c["N_TICK"]
     assert 15.9 <= period <= 16.1, f"link pulse period {period} ms"
     assert 50 <= 7 * period and 8 * period + tick_ms <= 150, "link loss outside 50..150 ms"

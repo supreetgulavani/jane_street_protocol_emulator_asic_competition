@@ -32,6 +32,54 @@ The paths were not declared false in the SDC (decided 24 Dec): they meet
 timing as they are, and the chip does not block a host write to FILTER
 while it runs.
 
+**Running at a lower clock.** If the silicon is slower than the slow
+corner, the clock can come down: at 48 MHz (20.83 ns) the slow-corner
+setup slack would be about 4.4 ns. Each program states its clock
+(`clock 60MHz`) and is recompiled for another. The compiler refuses a
+program whose timing no longer fits: a lane half-bit must be a whole
+number of cycles, deadlines must still be met, and a timer must not be
+shorter than the 7 cycles from one rule to the next state's. The suite runs
+at another clock with `REFLEX_CLOCK_MHZ=48` (the bench clock changes and
+every program the tests load is recompiled). Measured 27 Dec 2026:
+
+| Program | Compiles down to | At 48 MHz in simulation |
+|---|---|---|
+| UART (TX, RX, 8E1, auto-baud), MIDI | 2 MHz (RX), 1 MHz (TX) | UART 10 of 10, MIDI 2 of 2 |
+| Modbus RTU RX, LIN, PS/2, Wiegand, IR NEC | 1 MHz | all pass (1, 2, 4, 1, 1) |
+| DMX512, 1-Wire | 2 MHz | 1 of 1, 2 of 2 |
+| I2C controller / target | 4 / 12 MHz | 10 of 10 |
+| SPI controller, JTAG and SWD probes | 16 MHz | 5 of 5, 4 of 4, 3 of 3 |
+| SPI target at 5 MHz SCLK | 60 MHz only (100 ns deadline) | refused by the compiler |
+| CAN | 8 MHz | 10 of 10 |
+| PULSEWIRE | 8 MHz | 3 of 3 |
+| WS2812 | 20 MHz | 1 of 1 |
+| HDLC RX / TX | 2 / 8 MHz | RX 5 of 5; TX 0 of 2, see below |
+| BMC (USB PD) at 300 kbit/s | 24 MHz, and 12 | 2 of 2 |
+| USB low-speed device | 60, 48, 30, 24 or 12 MHz (whole cycles per bit) | 5 of 5 |
+| 10BASE-T | 60 MHz (40 compiles, fails) | refused (2.5 cycles per half-bit) |
+
+- "Compiles down to" is the lowest of 60, 50, 48, 40, 32, 30, 25, 24, 20,
+  16, 12, 10, 8, 4, 2 and 1 MHz at which the program compiles, with every
+  clock above it compiling too. It is not the lowest clock at which a rate
+  stays in spec: timers round to whole cycles, and the compiler lists each
+  constant's rounding error without refusing it. 115200 baud is off by
+  less than 0.5% from 20 MHz up, but by 3.7% at 1 MHz.
+- **HDLC TX** has a cycle count tied to 60 MHz: `FIRST = 53 cycles` is a
+  bit (60 cycles) less one rule fetch (7). At 48 MHz it must be 41, and
+  the language cannot write it as "1 µs less 7 cycles". `pulsewire` does
+  the same in nanoseconds (883.33 ns), but its receiver's tolerance takes
+  the difference.
+- **10BASE-T at 40 MHz** compiles (2 cycles per half-bit) but fails all
+  six tests. A link pulse is the time from one rule to the next state's,
+  at least 7 cycles: 117 ns at 60 MHz, but 175 ns at 40 MHz, where the
+  test allows 95 to 120 ns. And at 2 cycles per half-bit, a received
+  frame with edge jitter is lost. 10BASE-T needs 60 MHz, the clock with
+  the least setup margin.
+- At 48 MHz everything except 10BASE-T, the SPI target at 5 MHz and HDLC
+  TX (one constant) runs as at 60 MHz. Before these runs the tests
+  converted cycles to time with 60 MHz written in; they now take the
+  bench's clock.
+
 **Why the slack is that small.** The resizer repairs a setup path only
 until its slack clears a margin, and `src/config.json` leaves the
 margins at LibreLane's defaults: `PL_RESIZER_SETUP_SLACK_MARGIN` 0.05 ns

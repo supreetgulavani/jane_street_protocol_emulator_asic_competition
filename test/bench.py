@@ -4,6 +4,8 @@ Every test that uses Bench runs the RTL (or gate netlist) in lockstep with the
 Python reference model: at every rising clock edge the chip's outputs are
 compared with the model's, then the model is stepped with the chip's inputs.
 Set REFLEX_LOCKSTEP=0 to switch the comparison off (faster, less checking).
+Set REFLEX_CLOCK_MHZ (e.g. 40) to run the chip at another clock: the bench
+clock changes and every program loaded with program() is compiled for it.
 """
 
 import os
@@ -22,7 +24,10 @@ from reflex_c import isa as I  # noqa: E402
 from reflex_c.model import Model  # noqa: E402
 import fcov  # noqa: E402
 
-CLK_PS = 16666        # 60 MHz (60.002 MHz: cocotb needs an even number of 1 ps steps)
+CLOCK_MHZ = os.environ.get("REFLEX_CLOCK_MHZ")
+# 60 MHz is 16666 ps (60.002 MHz): cocotb needs an even number of 1 ps steps
+CLK_PS = 16666 if not CLOCK_MHZ else 2 * round(1e6 / float(CLOCK_MHZ) / 2)
+CLOCK_HZ = float(CLOCK_MHZ) * 1e6 if CLOCK_MHZ else 60e6   # what tests convert cycles with
 TCK_HALF = 4          # clk cycles per TCK half period
 
 # ui_in bit positions
@@ -267,6 +272,9 @@ def program(name, consts=None, subs=()):
     """Compile programs/<name>, optionally with constants replaced (the same
     program at another speed) or text substituted (e.g. swapped clock edges)."""
     src = (PROGRAMS / name).read_text()
+    if CLOCK_MHZ and not any(a.startswith("clock") for a, _ in subs):
+        src, n = re.subn(r"(?m)^clock\s+\S+", f"clock {CLOCK_MHZ}MHz", src)
+        assert n == 1, f"no clock line in {name}"
     for cname, value in (consts or {}).items():
         src, n = re.subn(rf"(?m)^const\s+{cname}\s*=.*$", f"const {cname} = {value}", src)
         assert n == 1, f"constant {cname} not found in {name}"

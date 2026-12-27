@@ -10,10 +10,10 @@ model as everywhere.
 import cocotb
 from cocotb.triggers import RisingEdge
 
-from bench import Bench, program
+from bench import CLOCK_HZ, Bench, program
 from models import lin
 
-PER_BIT = 60e6 / 19200          # 3125 cycles
+PER_BIT = CLOCK_HZ / 19200       # 3125 cycles at 60 MHz
 
 
 class Bus:

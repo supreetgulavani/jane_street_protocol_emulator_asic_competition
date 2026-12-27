@@ -8,10 +8,10 @@ in lockstep with the reference model.
 import cocotb
 from cocotb.triggers import RisingEdge
 
-from bench import Bench, program
+from bench import CLOCK_HZ, Bench, program
 from models import dmx
 
-NS = 1e9 / 60e6
+NS = 1e9 / CLOCK_HZ
 
 
 async def capture(dut, box):

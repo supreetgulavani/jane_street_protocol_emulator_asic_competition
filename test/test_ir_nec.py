@@ -10,10 +10,10 @@ the reference model.
 import cocotb
 from cocotb.triggers import RisingEdge
 
-from bench import Bench, program
+from bench import CLOCK_HZ, Bench, program
 from models import ir_nec
 
-US = 1e6 / 60e6
+US = 1e6 / CLOCK_HZ
 
 
 async def edges(dut, out):

@@ -73,6 +73,11 @@ loaded (`compiler.md`). Practical limits that follow: SPI target up to
 5 MHz SCLK, SPI controller up to 4.29 MHz, UART up to 6 Mbaud, 10BASE-T
 Manchester at 3 cycles per half bit.
 
+The clock can be lower: a program is recompiled from its `clock` line.
+At 48 MHz every program in `programs/` runs as at 60 MHz except 10BASE-T,
+the SPI target at 5 MHz SCLK and HDLC TX (one constant to change);
+`hardening.md` has the table.
+
 ## 4. Host port
 
 The host port is SPI mode 0 with TMS as an active-low frame select. TDI is

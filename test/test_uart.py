@@ -3,19 +3,14 @@
 import cocotb
 from cocotb.triggers import Timer
 
-from bench import Bench, ROOT
-from reflex_c import compile_text, compile_file
+from bench import Bench, program
 from models.uart import UartRx, uart_send, bit_ns, parity_bit
 from checkers.uart import UartTimingChecker
-
-PROG = ROOT / "programs"
 
 
 def with_baud(path, baud):
     """Same program, one constant changed."""
-    src = (PROG / path).read_text()
-    assert "115200 baud" in src
-    return compile_text(src.replace("115200 baud", f"{baud} baud"), path)
+    return program(path, subs=[("115200 baud", f"{baud} baud")])
 
 
 async def run_tx(dut, baud, data):
@@ -55,7 +50,7 @@ async def run_rx(dut, name, prog_baud, line_baud, data, sync=False):
     b = Bench(dut)
     b.set_in(0, 1)                       # line idles high
     await b.start()
-    img = with_baud(name, prog_baud) if prog_baud else compile_file(PROG / name)
+    img = with_baud(name, prog_baud) if prog_baud else program(name)
     await b.load(img)
     await b.cycles_wait(20)
     frames = ([0x55] if sync else []) + list(data)
@@ -122,7 +117,7 @@ async def uart_tx_8e1(dut):
     data = [0x00, 0x01, 0x03, 0x07, 0xA5, 0x7F, 0xFF, 0x80]
     b = Bench(dut)
     await b.start()
-    await b.load(compile_file(PROG / "uart_tx_8e1.rfx"))
+    await b.load(program("uart_tx_8e1.rfx"))
     rx = UartRx(dut.uo_out, 3, 115200, parity="even")
     cocotb.start_soon(rx.run())
     await b.tx_push(*data)
@@ -140,7 +135,7 @@ async def uart_rx_8e1_parity(dut):
     b = Bench(dut)
     b.set_in(0, 1)
     await b.start()
-    await b.load(compile_file(PROG / "uart_rx_8e1.rfx"))
+    await b.load(program("uart_rx_8e1.rfx"))
     await b.cycles_wait(20)
     send = lambda v, bad=False: uart_send(lambda x: b.set_in(0, x), 115200, v,
                                           parity="even", bad_parity=bad)

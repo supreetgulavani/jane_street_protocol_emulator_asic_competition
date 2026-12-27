@@ -9,11 +9,11 @@ chip, in lockstep with the reference model as every test does.
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-from bench import Bench, program
+from bench import CLOCK_HZ, Bench, program
 from reflex_c import isa as I
 from models import hdlc
 
-BIT = 60                      # cycles per bit at 1 Mbit/s and 60 MHz
+BIT = round(CLOCK_HZ / 1e6)   # cycles per bit at 1 Mbit/s: 60 at 60 MHz
 
 
 async def capture(dut, box, idx):
@@ -67,7 +67,7 @@ async def hdlc_tx_frame(dut):
     assert frames == [hdlc.with_fcs(data)], f"decoded {frames}, sent {hdlc.with_fcs(data)}"
     assert hdlc.fcs_ok(frames[0])
     assert bits[:8] == hdlc.FLAG_BITS, "the frame must open with a flag"
-    assert worst <= 6, f"a bit is {worst} cycles off its nominal length (60)"
+    assert worst <= 6, f"a bit is {worst} cycles off its nominal length ({BIT})"
     assert b.error == 0
     dut._log.info(f"HDLC TX: {len(bits)} bits on the wire, worst bit length error {worst} cycles")
 

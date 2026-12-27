@@ -7,12 +7,12 @@ import zlib
 import cocotb
 from cocotb.triggers import ClockCycles, RisingEdge
 
-from bench import Bench, program
+from bench import CLOCK_HZ, Bench, program
 from reflex_c import isa as I
 from models import bmc
 from models.util import lsb_bits
 
-HALF = 100                       # cycles per half-bit at 300 kbit/s and 60 MHz
+HALF = round(CLOCK_HZ / 600e3)   # cycles per half-bit at 300 kbit/s: 100 at 60 MHz
 HEAD = [0x55] * 8 + [0xD5]       # 64-bit preamble (1010... on the wire), sync
 
 

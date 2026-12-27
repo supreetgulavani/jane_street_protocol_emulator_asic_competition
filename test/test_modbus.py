@@ -8,10 +8,10 @@ after the RTL was done. The master is modelled from the specification
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from bench import Bench, program
+from bench import CLOCK_HZ, Bench, program
 from models import modbus
 
-PER_BIT = round(60e6 / 19200)          # 3125 cycles
+PER_BIT = round(CLOCK_HZ / 19200)      # 3125 cycles at 60 MHz
 
 
 async def send_frame(b, frame, bad=None):
