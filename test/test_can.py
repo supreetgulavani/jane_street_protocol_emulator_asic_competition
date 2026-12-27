@@ -2,8 +2,9 @@
 on a shared wired-AND line: a data frame sent (stuffing and CRC15 by the
 lane, checked by the model), frames received and acknowledged (data, remote,
 no data), arbitration lost and retried, a frame nobody acknowledges, a frame
-with a bad CRC, and the same at 1 Mbit/s. Lockstep with the reference model
-is on."""
+with a bad CRC, frames that end in a stuff bit after the CRC, an extended
+frame and a stuff error (both ignored), and the same at 1 Mbit/s. Lockstep
+with the reference model is on."""
 
 import cocotb
 from cocotb.triggers import Timer
@@ -173,3 +174,76 @@ async def can_1mbit(dut):
     assert node.received == [(0x6A5, 0, [0xC3, 0x3C, 0xFF, 0xFF]), (0x0F0, 0, [0] * 8)]
     assert node.sent and node.sent[0][0] == 0x0F0
     assert not node.errors, node.errors
+
+
+def ends_in_stuff(ident, data):
+    """The frame's last five CRC bits are equal, so a stuff bit follows them."""
+    fb = C.frame_bits(ident, data)
+    return len(C.stuff(fb)) == len(C.stuff(fb[:-1])) + 2
+
+
+@cocotb.test()
+async def can_stuff_bit_after_crc(dut):
+    """The only stuff bit outside the frame's data: when the CRC's last five
+    bits are equal, a stuff bit follows before the CRC delimiter. The
+    receiver must take it as part of the frame, not as the delimiter. REFLEX
+    sends one such frame and receives another."""
+    b, img, node = await setup(dut)
+    tx = (0x123, [next(d for d in range(256) if ends_in_stuff(0x123, [d]))])
+    rx = (0x456, [next(d for d in range(256) if ends_in_stuff(0x456, [d]))])
+    await send(b, img, *tx)
+    assert await event(b) == 0, "acknowledged"
+    await until(lambda: node.received)
+    assert node.received == [(tx[0], 0, tx[1])]
+    node.pending.append((rx[0], rx[1], False))
+    assert await event(b) == 0
+    await until(lambda: node.sent)
+    assert node.sent == [(rx[0], rx[1], False)], "REFLEX acknowledged it"
+    assert await bus_log(b) == C.reflex_bytes(*tx) + C.reflex_bytes(*rx)
+    assert not node.errors and not node.ack_errors, (node.errors, node.ack_errors)
+
+
+async def ignored_then_good(b, node, frame, want_log):
+    """The model sends `frame` with a fault set: REFLEX's lane stops with
+    lane error, no EVT and no ACK, and REFLEX waits for an idle bus. The bus
+    log keeps the bytes that arrived before the fault. Then the same frame
+    without the fault is received normally."""
+    node.pending.append(frame)
+    await until(lambda: node.faulted)
+    await Timer(60, unit="us")                  # past T_IDLE: REFLEX listens again
+    assert not b.evt and not b.error, "an ignored frame raises neither EVT nor ERROR"
+    assert await bus_log(b) == want_log
+    node.pending.append(frame)
+    assert await event(b) == 0
+    await until(lambda: node.sent)
+    assert node.sent == [frame], "the good frame acknowledged"
+    assert await bus_log(b) == C.reflex_bytes(frame[0], frame[1])
+    assert not node.ack_errors, node.ack_errors
+
+
+@cocotb.test()
+async def can_extended_frame_ignored(dut):
+    """IDE recessive: an extended (29-bit ID) frame, which this program does
+    not receive. The lane stops at the third header byte, which it still
+    stores: the bus log has the header with IDE set. (The model stops
+    sending after the header too, so the bus goes idle early.)"""
+    b, img, node = await setup(dut)
+    node.ide = True
+    frame = (0x2A5, [0x11], False)
+    hdr = C.reflex_bytes(*frame)[:3]
+    await ignored_then_good(b, node, frame, hdr[:2] + [hdr[2] | 0x20])
+    assert node.errors == ["extended frame"], node.errors   # the model's own view
+
+
+@cocotb.test()
+async def can_stuff_error_ignored(dut):
+    """ID 0x000 starts with SOF and five more dominant bits; the model leaves
+    out the stuff bit, so six equal bits arrive: a stuff error in the
+    second header byte. The program stops the receiver (the lane would go on
+    and log the idle line as data): only the first byte (SOF, ID[10:9]) is
+    in the bus log."""
+    b, img, node = await setup(dut)
+    node.drop_stuff = True
+    frame = (0x000, [0x00], False)
+    await ignored_then_good(b, node, frame, [0x00])
+    assert node.errors == ["stuff error at raw bit 5"], node.errors

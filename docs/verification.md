@@ -156,7 +156,7 @@ are run separately.
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added): 109 of 109 pass at ebcd922 (27 Dec 2026), 2 h 01 min on the runner. Before that 21 modules, 108 of 108 at 199bdec, 1 h 36 min. Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
-| Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 27 Dec 2026, RTL of 26c4e10: the suite passes under Verilator too (127 of 127 in 30 modules). Over `src/`: line 97.9% (522 of 533), branch 96.9% (623 of 643), expression 88.9% (908 of 1 021), toggle 86.3% (11 142 of 12 904). See [Code coverage](#code-coverage) |
+| Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 27 Dec 2026: the suite passes under Verilator too, 134 of 134 in 30 modules (with the 7 directed tests written for the first run's gaps). Over `src/`: line 99.4% (530 of 533), branch 98.3% (632 of 643), expression 89.4% (913 of 1 021), toggle 86.5% (11 156 of 12 904); the first run (127 tests, RTL of 26c4e10) had 97.9% and 96.9%. See [Code coverage](#code-coverage) |
 | Proof assertions in simulation | `make sim-assert` (Verilator `--assert`, `REFLEX_SVA`) | 27 Dec 2026: the property blocks of `reflex_core`, `_data`, `_io`, `_rules` and `_seq` compile into the simulation; `test_core` passes with them, and the M4 priority bug is stopped by the assertion at `reflex_rules.sv:202`. Full suite: 127 of 127 in 30 modules with 62 assertion checks compiled in; none fired, the host-configuration rule included. See [Proof assertions in simulation](#proof-assertions-in-simulation) |
 | Functional coverage (bins sampled from the reference model) | `test/fcov.py`, `scripts/fcov_report.py`, `make fcov` (also in `make coverage`) | 27 Dec 2026: 166 of 181 bins (91.7%) over the RTL suite, 17 of 23 groups complete. See [Functional coverage](#functional-coverage) |
 
@@ -181,7 +181,7 @@ here from the specifications.
 | JTAG probe | TAP reset from any state, IDCODE, IR scan (capture value checked), 32-bit DR write and read-back, BYPASS, a host slow between bytes (TCK stops low in Shift-DR) | TCK 1 MHz; TMS/TDI set ≥ 200 ns before every rising edge and held ≥ 400 ns after it (they change with the falling edge); the TAP walks Select, Capture, Shift, Exit1, Update, Idle |
 | SWD probe | JTAG-to-SWD switch and line resets, DPIDR read, CTRL/STAT write and read-back, back-to-back transfers, WAIT (no data phase, write bytes dropped, retry) | SWCLK 1 MHz; never drives SWDIO while the target does (checked at every edge); read parity and ACK from the target model |
 | PS/2 keyboard | scancodes with odd parity from the parity bit (both parities), host commands (reset, set LEDs) clocked in and ACKed, bad host parity → ERROR, host inhibit before a frame (byte waits) and during one (frame dropped, ERROR, lines let go) | clock 12.5 kHz, every half 40 µs (30 to 50 allowed); DATA changes only while CLK is high, ≥ 20 µs before the falling edge (5 required) |
-| CAN node | data frame sent (stuff bits in data and CRC), data, remote (DLC 4, no data) and empty frames received and acknowledged, arbitration lost (receives and ACKs the winner, then retries by itself) and won, no ACK → ERROR, bad CRC → ERROR and no ACK; 500 kbit/s and 1 Mbit/s | every bit matches an independent CAN 2.0A node (its own stuffing and CRC15); REFLEX drives the ACK slot for the whole slot; the TX check is shown to matter by a mutation (without it the bus jams) |
+| CAN node | data frame sent (stuff bits in data and CRC), data, remote (DLC 4, no data) and empty frames received and acknowledged, arbitration lost (receives and ACKs the winner, then retries by itself) and won, no ACK → ERROR, bad CRC → ERROR and no ACK, a frame ending in a stuff bit after the CRC (each way), an extended frame and a stuff error ignored (no EVT, no ACK) and the next frame received; 500 kbit/s and 1 Mbit/s | every bit matches an independent CAN 2.0A node (its own stuffing and CRC15); REFLEX drives the ACK slot for the whole slot; the TX check is shown to matter by a mutation (without it the bus jams) |
 | USB low-speed device | enumerates as a HID boot keyboard (reset, device descriptor at address 0, SET_ADDRESS, configuration and report descriptors in 5 and 8 IN packets, SET_CONFIGURATION, SET_IDLE) with the host packets at the 2-bit minimum gap; key reports on endpoint 1 with DATA0/DATA1; SET_REPORT with an OUT data stage; a bad CRC16 gets no handshake and is not reported; a lost ACK (the packet is sent again, same toggle, reported once); NAK while the host program is busy (49 NAKs during enumeration) | every packet matches an independent USB host (its own NRZI, stuffing, CRC5 and CRC16, decoding by edge spacing); turnaround 2.27 to 2.30 bit times (2 to 7.5 allowed), EOP SE0 1333 ns (1250 to 1500); a 1-bit gap mutation is caught (1.27 bit times) |
 | 10BASE-T Ethernet | link pulses; link up on the partner's pulses or frames, down 7.3 of our pulse periods after they stop (7 to 8: 112 to 128 ms at the real 16 ms), up again; frames of 60 to 100 bytes sent with link pulses between them; frames of 64 to 1518 bytes received from a partner 100 ppm fast and 100 ppm slow with 5 ns of edge jitter; bad FCS dropped, a short preamble accepted, a frame back to back with one the host still holds dropped, a 1600-byte frame cut off without writing outside RXB; a request during carrier waits for the gap; a collision stops the frame and sends the jam, the retry goes through; a lone link pulse during a frame is not a collision | every frame matches an independent 10BASE-T partner (its own Manchester decoder with clock recovery, CRC-32 from zlib); TP_IDL 300 to 350 ns (250 required); link pulse 116.7 ns, spacing exactly 15 ticks (16.0 ms real); sent 9.67 µs after carrier (9.6 µs gap); collision: REFLEX stops 266 ns after the partner's first edge (9 bit times allowed), jam 32 bits; mutations caught: a 6 µs gap, a length cap past the end of RXB |
 | PULSEWIRE (invented) | request/reply at 5, 8.3 and 40 µs bit periods the program was never told | turnaround 2P + 70..110 ns; reply period P to within one clock cycle |
@@ -392,40 +392,55 @@ the control.
 branch, expression and toggle coverage, then
 `scripts/coverage_summary.py` sums the points in `src/` (the testbench and
 IHP's SRAM model are left out). This was also the suite's first full run on
-a second simulator: all 127 tests pass under Verilator as under Icarus.
+a second simulator: every test passes under Verilator as under Icarus
+(127 of 127 in the first run, 134 of 134 in the second).
 
-| | Hit | Points | |
+| | Points | First run (127 tests) | With the directed tests (134) |
 |---|---|---|---|
-| Line | 522 | 533 | 97.9% |
-| Branch | 623 | 643 | 96.9% |
-| Expression | 908 | 1 021 | 88.9% |
-| Toggle | 11 142 | 12 904 | 86.3% |
+| Line | 533 | 522, 97.9% | 530, 99.4% |
+| Branch | 643 | 623, 96.9% | 632, 98.3% |
+| Expression | 1 021 | 908, 88.9% | 913, 89.4% |
+| Toggle | 12 904 | 11 142, 86.3% | 11 156, 86.5% |
 
-Per file, lines and branches are 100% in `reflex_io`, `reflex_rules`,
-`reflex_seq` and `reflex_timer`, and lines also in `reflex_core` and
-`reflex_host`. The least covered is `reflex_lane` (94.5% of lines, 93.6% of
-branches). What never ran falls into three groups:
+The first run found lines no test ran. Seven directed tests were then
+written, one for each gap (27 Dec 2026):
 
-- **Pin numbers 13 to 15 in a configuration.** Pass-through and the lane's
-  RX pin read 0 for a pin past the last one (`reflex_core.sv` 395 and 396,
-  `reflex_lane.sv` 153). No program sets such a pin; the guards are there so
-  that a bad value reads a constant.
-- **Lane receive errors no test provokes:** a Manchester bit without its
-  mid-bit edge (`reflex_lane.sv` 433), a CAN stuff error (482), data where
-  an HDLC flag must be (469), and a CAN extended frame, which the lane
-  reports as an error (525).
-- **Data-dependent corners:**
-  - a CAN frame whose CRC ends in a run of equal bits, so that a stuff bit
-    follows the CRC (`reflex_lane.sv` 510 and 537);
-  - a short first byte sent MSB first (255);
-  - the data path sampling channel 7 (`reflex_data.sv` 108);
-  - two frame-buffer cases: a slot RX start (`reflex_frame.sv` 184) and a
-    TX write while a prefetch of the old frame is out (200).
+| Gap in the first run | Test |
+|---|---|
+| Manchester bit without its mid-bit edge (`reflex_lane.sv` 433) | `test_lane.lane_manchester_missing_mid_bit_edge` |
+| five ones under `stuff ones 4` with no HDLC flags (469) | `test_lane.lane_ones_stuffing_error` |
+| a short first byte sent LSB first (255) | `test_lane.lane_short_first_byte_lsb_first` |
+| a CAN frame whose CRC ends in a run of equal bits, so a stuff bit follows the CRC (510, 537), sent and received | `test_can.can_stuff_bit_after_crc` |
+| a CAN extended frame, which stops RX with the lane error (525) | `test_can.can_extended_frame_ignored` |
+| a CAN stuff error (482) | `test_can.can_stuff_error_ignored`; found bugs 21 and 22 |
+| `shift` from input channel 7 (`reflex_data.sv`) | `test_core.shift_from_input_channel_7` |
 
-None of these lines is exercised by a passing test, so they are checked
-only by the proofs that cover them (the lane's CRC and stuffing, the frame
-buffer's ports) or not at all. Directed tests for the receive errors and
-the CAN stuff bit after the CRC are the cheapest to add.
+Each now runs. In the second run every line is hit in `reflex_core`,
+`reflex_data`, `reflex_host`, `reflex_io`, `reflex_rules`, `reflex_seq` and
+`reflex_timer`, and every branch in the last five of those. What is left
+(line numbers of the current RTL):
+
+- **Three lines never run.**
+  - The lane's RX pin reads 0 for a pin number past the last one
+    (`reflex_lane.sv` 153), and pass-through does the same
+    (`reflex_core.sv` 403 and 404, the unused side of a ternary). No
+    program sets such a pin; the guards are there so that a bad value
+    reads a constant.
+  - Two frame-buffer cases: a prefetch of the old frame still out when a
+    slot TX restarts (`reflex_frame.sv` 184) or the host writes the TX
+    setting (200); both drop it. Mutant F9 removes the drop at line 184
+    and the frame buffer proof catches it. Line 200 is the same drop on a
+    host write and has no mutant of its own.
+- **One side of a choice never taken:** a lane period of 256 cycles or
+  more where the half-bit count is clamped (`reflex_lane.sv` 398); a
+  Manchester half-bit interval before the receiver has synchronized (436);
+  the sync-byte hunt LSB first (497); a CAN DLC above 8, which counts as 8
+  (524); one side of the rule-memory address mux (`reflex_host.sv` 254);
+  and one side of the pass-through output enable (`reflex_core.sv` 417).
+
+These are checked only by the proofs that cover them (the lane's CRC and
+stuffing, the frame buffer's ports) or not at all. A CAN frame with
+DLC 9 to 15 is the cheapest one left to add.
 
 ## Proof assertions in simulation
 
@@ -527,6 +542,8 @@ Not hit, by kind:
 | 19 | A slot TX waits for its first byte before the lane starts. A plain `lane tx` within those 2 to 3 cycles (a rule that stays in its state fires again 2 cycles later) cleared the slot choice but not the waiting start, so the start then restarted the lane with the slot frame on top of the newer one. Fixed: a plain TX op also cancels the waiting start (`reflex_frame.sv`, `model.py`); `test_frame.fbuf_fifo_tx_cancels_waiting_slot_start` | frame buffer proof (base case: a trace from reset) | RTL |
 | 20 | A plain FIFO `lane tx` after a slot TX took its first byte from the frame buffer: the slot choice is cleared at the end of the rule's cycle, and the lane reads its first byte in that cycle. The buffer had nothing, so the lane underran and stopped with an error. No program in `programs/` does a FIFO TX after a slot TX. Fixed: the source switches in the same cycle; `test_frame.fbuf_fifo_tx_after_slot_tx` | the directed test written for bug 19, then a frame buffer property and mutant F10 | RTL |
 | 18 | The compiler accepted `stuff equal 1`, which no frame can meet: a stuff bit is due after every bit, stuff bits included, and the run on the wire then grows without limit. No program used it; the compiler now refuses it | lane proof (TX run limit, induction step) | compiler |
+| 21 | CAN node: a stuff error raises the lane error but does not stop RX (the bad bit counts as the stuff bit). `can_node` went to IDLE without stopping the receiver, so once the sender let go the idle line arrived as data and the bus log got a stray byte after the frame's real ones. Fixed in the program: `lane rx_stop` on a lane error while receiving | `test_can.can_stuff_error_ignored`, written for a code-coverage gap (27 Dec 2026) | program |
+| 22 | CAN node model: after a frame cut short on a dominant bit (its own stuff error), the idle loop read the line before the model's release took effect and received a phantom frame from the idle line | the same test (the model's error list) | bus model |
 
 Rows 14 to 17 are the ones recorded since 1 Dec; the protocol work of 2 to
 7 Dec may have found others that were fixed without an entry.
@@ -543,7 +560,8 @@ Design changes that came out of verification:
 Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
 non-vacuity check 1, mutation check 3 (all in the proof itself), lane proof 1
 (a compiler range, bug 18), RTL tests and lockstep 1 (bug 13, an RTL bug introduced while moving the code, not a design
-error), frame buffer proof 2 (bugs 19 and 20, both design errors in the
+error), directed tests for coverage gaps 2 (bugs 21 and 22, a program and
+a bus model), frame buffer proof 2 (bugs 19 and 20, both design errors in the
 RTL, in the slot logic added on 3 Dec). Until the frame buffer proof, no
 design error in the RTL had been found. Lockstep could not have found 19 or
 20: the reference model had the same behaviour, because the RTL and the

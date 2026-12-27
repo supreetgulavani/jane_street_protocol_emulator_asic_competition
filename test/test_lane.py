@@ -416,3 +416,122 @@ async def lane_hdlc_flags_abort_and_bad_crc(dut):
     want = [0x3C, 0x10A] + bad + [0x10B]
     assert len(want) <= 8
     assert got == want, f"RX FIFO {[hex(x) for x in got]}, want {[hex(x) for x in want]}"
+
+
+# ------------------------------------- receive errors and short first byte
+# Found unrun by code coverage (docs/verification.md, Code coverage).
+
+MAN_RX = """
+clock 60MHz
+pin rd = in[0]
+lane code manchester rate 10MHz order lsb rx rd sync 0xD5
+state IDLE:
+  on host_go: lane rx -> RX
+state RX:
+  on lane end: event -> IDLE
+  on lane error: error; event -> IDLE
+"""
+
+
+def man_halves(bits):
+    """IEEE 802.3 Manchester: a bit is the level of its second half."""
+    return [h for v in bits for h in (1 - v, v)]
+
+
+async def man_drive(b, halves):
+    for lv in halves + [0] * 40:            # then idle low: the receiver ends
+        b.set_in(0, lv)
+        await ClockCycles(b.dut.clk, 3)     # 3 cycles per half bit: 10 Mbit/s
+
+
+@cocotb.test()
+async def lane_manchester_missing_mid_bit_edge(dut):
+    """Manchester receive from outside: a clean frame ends with lane end and
+    its bytes; the same frame with one mid-bit edge missing (after a
+    boundary edge, a whole bit with no edge) raises lane error."""
+    data = [0xFF, 0x3C]
+    pre = [0x55, 0x55, 0x55, 0xD5]
+    b = Bench(dut)
+    await b.start()
+    await b.load(compile_text(MAN_RX))
+    await b.go()
+    await b.cycles_wait(10)
+    await man_drive(b, man_halves(lsb_bits(pre + data)))
+    await b.wait_evt(timeout=2000)
+    assert b.error == 0, "a clean Manchester frame must not report an error"
+    got = await b.rx_drain()
+    assert got == data, f"lane RX got {[hex(x) for x in got]}, want {[hex(x) for x in data]}"
+
+    await b.clear_flags()
+    await b.go()
+    await b.cycles_wait(10)
+    h = man_halves(lsb_bits(pre + data))
+    k = 8 * len(pre) + 3                    # bit 3 of 0xFF: 1 after 1, so its
+    h[2 * k + 1] = h[2 * k]                 # start is a boundary edge; drop its mid edge
+    await man_drive(b, h)
+    await b.wait_evt(timeout=2000)
+    assert b.error == 1, "a missing mid-bit edge must raise lane error"
+
+
+ONES_RX = """
+clock 60MHz
+pin rd = in[0]
+lane code nrz rate 7.5MHz stuff ones 4 order lsb rx rd
+state IDLE:
+  on host_go: lane rx -> RX
+state RX:
+  on lane error: lane rx_stop; error; event -> IDLE
+"""
+
+
+@cocotb.test()
+async def lane_ones_stuffing_error(dut):
+    """'stuff ones 4' without HDLC flags (USB-style): a 0 must follow every
+    four 1s. Two correctly stuffed bytes arrive whole; then five 1s in a row
+    raise lane error. The receiver keeps going after an error (the idle-high
+    line would fill the FIFO with 0xFF), so the program stops it."""
+    data = [0x5A, 0xF0]
+    b = Bench(dut)
+    b.set_in(0, 1)
+    await b.start()
+    await b.load(compile_text(ONES_RX))
+    await b.go()
+    await b.cycles_wait(10)
+    for v in stuff4(lsb_bits(data)) + [1] * 5 + [1] * 4:
+        b.set_in(0, v)
+        await ClockCycles(dut.clk, 8)
+    await b.wait_evt(timeout=2000)
+    assert b.error == 1, "five 1s where a stuff 0 must follow must raise lane error"
+    got = await b.rx_drain()
+    assert got == data, f"lane RX got {[hex(x) for x in got]}, want {[hex(x) for x in data]}"
+
+
+FIRST5 = """
+clock 60MHz
+pin w = uio[2] idle 0
+lane code nrz rate 1MHz order lsb tx w rx w first 5
+state IDLE:
+  on host_go: lane rx -> GO
+state GO:
+  on always: lane tx -> RX
+state RX:
+  on lane done: lane rx_stop; event -> IDLE
+"""
+
+
+@cocotb.test()
+async def lane_short_first_byte_lsb_first(dut):
+    """'first 5' with LSB first: the frame's first byte sends only its low 5
+    bits, LSB first, and the receiver gives them back right-aligned; the
+    bytes after it are whole. (CAN does the same MSB first.)"""
+    data = [0x15, 0x3C, 0xA5]               # 0x15: the first bit sent is a 1,
+    b, box = await run(dut, FIRST5, data)    # so the idle-low line has an edge
+    got = await b.rx_drain()
+    assert got == data, f"lane RX got {[hex(x) for x in got]}, want {[hex(x) for x in data]}"
+
+    # independent decode: 60 cycles per bit, sampled mid-bit
+    line = [(ln >> 2) & 1 for _, ln in box]
+    s0 = next(i for i in range(len(line)) if line[i] == 1)
+    want = lsb_bits([data[0]])[:5] + lsb_bits(data[1:])
+    bits = [line[s0 + 30 + 60 * k] for k in range(len(want))]
+    assert bits == want, f"wire {bits}, want {want}"

@@ -56,6 +56,21 @@ def stuff(bits):
     return out
 
 
+def drop_first_stuff(bits):
+    """stuff(bits) without its first stuff bit: six equal bits in a row."""
+    out, run, last, dropped = [], 0, None, False
+    for v in bits:
+        out.append(v)
+        run = run + 1 if v == last else 1
+        last = v
+        if run == 5:
+            if dropped:
+                out.append(1 - v)
+                run, last = 1, 1 - v
+            dropped = True
+    return out
+
+
 def reflex_bytes(ident, data=(), rtr=False):
     """The frame as REFLEX's program takes and gives it: 3 header bytes."""
     dlc = len(data)
@@ -68,6 +83,10 @@ class CanNode:
         self.line, self.pull, self.T = line, pull, bit_ns
         self.ack = ack                   # acknowledge good frames
         self.corrupt_crc = False         # send frames with the last CRC bit flipped
+        # one-shot faults for the next frame sent; it is not sent again
+        self.ide = False                 # IDE recessive: an extended frame header
+        self.drop_stuff = False          # leave out the first stuff bit
+        self.faulted = []                # frames sent with one of those faults
         self.pending = []                # (id, data, rtr[, dlc]) to send, in order;
                                          # unacknowledged frames are sent again
         self.received = []               # (id, rtr, data) of every good frame seen
@@ -98,14 +117,29 @@ class CanNode:
                     break
                 await Timer(self.step, unit="ns")
             t0 = self.now()
-            tx = None
+            tx = fault = None
             if self.pending:
                 ident, data, rtr, *dlc = self.pending[0]
                 fb = frame_bits(ident, data, rtr, dlc[0] if dlc else None)
                 if self.corrupt_crc:
                     fb[-1] ^= 1
+                if self.ide:
+                    fb[13] = 1
                 tx = stuff(fb)
+                if self.drop_stuff:
+                    tx = drop_first_stuff(fb)
+                if self.ide or self.drop_stuff:
+                    fault = self.pending[0]
+                    self.ide = self.drop_stuff = False
             await self._frame(t0, tx)
+            if fault is not None and self.pending and self.pending[0] is fault:
+                self.faulted.append(self.pending.pop(0))
+            # a frame cut short by an error can end on a dominant bit: let this
+            # node's release reach the line, and wait out a dominant bus, so
+            # the idle loop does not take it for the next SOF
+            await Timer(self.step, unit="ns")
+            while self.line() == 0:
+                await Timer(self.step, unit="ns")
             idle_from, quiet = self.now(), 3
 
     async def _sample(self, t0):

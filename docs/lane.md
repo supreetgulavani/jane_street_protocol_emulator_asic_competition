@@ -270,7 +270,13 @@ simulator in a zero-time loop.
     for a remote frame, at most 8), counts the data and CRC bits, and raises
     `lane end` at the sample point of the last CRC bit, or of the stuff bit
     after it; the rules time the ACK slot from there. The CRC bits are not
-    stored. An extended frame (IDE 1) stops RX with the lane error event.
+    stored. An extended frame (IDE 1) stops RX with the lane error event;
+    the third header byte, IDE set, is still stored.
+  Found while testing (27 Dec 2026): a stuff error raises the lane error
+  event but does not stop RX (the bad bit counts as the stuff bit), so
+  once the sender lets go the idle line arrives as data. `can_node` now
+  stops the receiver (`lane rx_stop`) on a lane error while it receives;
+  before, the bus log got a stray byte after a stuff error.
 
 ## Verification
 

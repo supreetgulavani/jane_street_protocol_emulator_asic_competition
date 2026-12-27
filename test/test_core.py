@@ -467,3 +467,44 @@ async def glitch_filter_fixed_delay_and_spikes(dut):
             assert n == 0, f"{width}-cycle spike from {base} got through ({n} changes)"
         assert await pulse(1 - base, 4) == 2, "a 4-cycle pulse must be seen"
     assert b.error == 0
+
+
+SHIFT7 = """
+clock 60MHz
+pin d = uio[7]
+pin n = uio[6]
+pin c = in[0]
+state START:
+  on always: cnt = 8 -> S
+state S:
+  on c rise: shift d; cnt-- -> S | cnt==0 -> DONE
+state DONE:
+  on always: store_rx; event -> START
+"""
+
+
+@cocotb.test()
+async def shift_from_input_channel_7(dut):
+    """'shift' from uio[7], the last of the eight uio sample sources: a
+    clocked serial input (clock on in[0], data on uio[7], MSB first) gives
+    each byte back whole. uio[6] next to it holds the opposite level all the
+    while, so a sample taken from the wrong pin would show."""
+    b = Bench(dut)
+    await b.start()
+    await b.load(compile_text(SHIFT7))
+    await b.go()
+    data = [0xA5, 0x3C]
+    for v in data:
+        for k in range(8):
+            bit_v = (v >> (7 - k)) & 1
+            b.pull(7, bit_v == 0)                   # uio lines idle high (pull-up)
+            b.pull(6, bit_v == 1)
+            await b.cycles_wait(10)
+            b.set_in(0, 1)
+            await b.cycles_wait(10)
+            b.set_in(0, 0)
+        await b.wait_evt(timeout=200)
+        await b.clear_flags()
+    got = await b.rx_drain()
+    assert got == data, f"RX got {[hex(x) for x in got]}, want {[hex(x) for x in data]}"
+    assert b.error == 0

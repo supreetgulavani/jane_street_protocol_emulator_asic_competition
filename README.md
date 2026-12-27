@@ -183,8 +183,9 @@ to catch what the others miss:
 5. **The compiler as a static timing checker**, as above.
 6. **Gate level.** The cocotb suite runs on the post-route netlist in CI,
    with the IHP SRAM model.
-7. **Code coverage.** Run under Verilator, the suite reaches 97.9% of the
-   RTL's lines and 96.9% of its branches; functional coverage, sampled
+7. **Code coverage.** Run under Verilator, the suite reaches 99.4% of the
+   RTL's lines and 98.3% of its branches, after directed tests for what
+   the first run missed; functional coverage, sampled
    from the reference model, hits 166 of 181 feature bins. What each
    misses is listed.
 
