@@ -9,6 +9,14 @@
 
 `default_nettype none
 
+// Property blocks: on for the proofs (FORMAL) and for simulation with
+// assertions (REFLEX_SVA, make sim-assert). A harden defines neither.
+`ifdef FORMAL
+`define REFLEX_PROPS
+`elsif REFLEX_SVA
+`define REFLEX_PROPS
+`endif
+
 module reflex_data (
 	input  wire         clk,
     input  wire         rst_n,
@@ -275,7 +283,7 @@ end else begin
 end
 end
 
-`ifdef FORMAL
+`ifdef REFLEX_PROPS
   // FIFO SAFETY: counts stay in range and agree with the pointers; a push
   // into a full FIFO or a rule pop from an empty one always raises its error.
   always_ff @(posedge clk) begin

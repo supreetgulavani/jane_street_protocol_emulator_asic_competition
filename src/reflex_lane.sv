@@ -613,8 +613,8 @@ logic f_ok;                        // cmask and ctop have been loaded
 assign f_ok = (f_age == 2'd2);
 
 always_comb begin
-	if (f_age == 2'd0) assume (!rst_n);
-	else               assume (rst_n);
+	if (f_age == 2'd0) begin assume (!rst_n); end
+	else               begin assume (rst_n); end
 	if (!f_ok) assume (!exec && !init);   // the engine needs cycles before its first op
 	assume (cw >= 6'd1 && cw <= 6'd32);
 	if (smode != 2'd0) assume (sn != 3'd0);
@@ -728,8 +728,8 @@ always_comb if (rst_n && f_ok) begin
 	// CRC: every data bit the CRC covers updates it exactly as the
 	// reference does; a bit in a skipped byte leaves it alone (TX and RX)
 	if (have_bit && !is_stuff && b_tph == P_DATA) begin
-		if (b_tskip == 4'd0) assert (n_tcrc == f_crc_ref(b_tcrc, bit_v, crefl, cw, poly));
-		else                 assert (n_tcrc == b_tcrc);
+		if (b_tskip == 4'd0) begin assert (n_tcrc == f_crc_ref(b_tcrc, bit_v, crefl, cw, poly)); end
+		else                 begin assert (n_tcrc == b_tcrc); end
 	end
 	if (rx_on && !op_rx && !op_crc_reset && d_ok && rsync) begin
 		if (rskip == 3'd0) assert (n_rcrc == f_crc_ref(rcrc, d_v, crefl, cw, poly));

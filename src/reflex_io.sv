@@ -9,6 +9,14 @@
 
 `default_nettype none
 
+// Property blocks: on for the proofs (FORMAL) and for simulation with
+// assertions (REFLEX_SVA, make sim-assert). A harden defines neither.
+`ifdef FORMAL
+`define REFLEX_PROPS
+`elsif REFLEX_SVA
+`define REFLEX_PROPS
+`endif
+
 module reflex_io (
     input   wire            clk,
     input   wire            rst_n,
@@ -220,7 +228,7 @@ generate
     end   
 endgenerate
 
-`ifdef FORMAL
+`ifdef REFLEX_PROPS
   // ---- lemmas owned by this module (see formal/README.md) ----
     logic [3:0]  f_cnt;
     logic [12:0] f_in1, f_in2, f_in3, f_in4, f_in5, f_in6;
@@ -279,7 +287,11 @@ endgenerate
 
     // OPEN DRAIN / ACTION STAGE: one cycle after an action, the named channel
     // shows it. f_ch is an arbitrary channel chosen by the solver.
+`ifdef FORMAL
     (* anyconst *) logic [3:0] f_ch;
+`else
+    logic [3:0] f_ch = 4'd0;      // simulation: channel 0
+`endif
     logic       f_h1, f_h2, f_hit, f_b;
     logic [2:0] f_op;
     assign f_h1  = p1_en && (p1_ch == f_ch);

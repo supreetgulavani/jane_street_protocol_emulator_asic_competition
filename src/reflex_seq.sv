@@ -9,6 +9,14 @@
 
 `default_nettype none
 
+// Property blocks: on for the proofs (FORMAL) and for simulation with
+// assertions (REFLEX_SVA, make sim-assert). A harden defines neither.
+`ifdef FORMAL
+`define REFLEX_PROPS
+`elsif REFLEX_SVA
+`define REFLEX_PROPS
+`endif
+
 module reflex_seq (
     input  wire        clk,
     input  wire        rst_n,
@@ -93,7 +101,7 @@ end else begin
 end
 end
 
-`ifdef FORMAL
+`ifdef REFLEX_PROPS
 // The two busy windows the compiler reasons with are exact:
 // EXEC lasts 1 cycle, FETCH lasts 5 cycles (fcnt 0..4), nothing else
 logic       f_valid;

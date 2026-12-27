@@ -9,6 +9,14 @@
 
 `default_nettype none
 
+// Property blocks: on for the proofs (FORMAL) and for simulation with
+// assertions (REFLEX_SVA, make sim-assert). A harden defines neither.
+`ifdef FORMAL
+`define REFLEX_PROPS
+`elsif REFLEX_SVA
+`define REFLEX_PROPS
+`endif
+
 module reflex_rules (
     input  wire         clk,
     input  wire         rst_n,
@@ -35,7 +43,7 @@ module reflex_rules (
     output logic [12:0] snap,         // pin levels when it matched
     output logic [32:0] keep          // events of rules that matched but lost priority
 
-	`ifdef FORMAL
+	`ifdef REFLEX_PROPS
 	,
     output logic [63:0] f_cache0      // rule 0 of the current state, for proofs
 	`endif
@@ -175,7 +183,7 @@ end else if (fire) begin
 end
 end
 
-`ifdef FORMAL
+`ifdef REFLEX_PROPS
 assign f_cache0 = cache[0];
 // the matched rule, and only it, is what gets executed
 logic        f_fire_q;

@@ -9,6 +9,14 @@
 
 `default_nettype none
 
+// Property blocks: on for the proofs (FORMAL) and for simulation with
+// assertions (REFLEX_SVA, make sim-assert). A harden defines neither.
+`ifdef FORMAL
+`define REFLEX_PROPS
+`elsif REFLEX_SVA
+`define REFLEX_PROPS
+`endif
+
 module reflex_core(
   	input  wire             clk,
     input  wire             rst_n,
@@ -311,7 +319,7 @@ reflex_rules u_rules (
 	.act     (act),
       .snap    (snap),
       .keep    (keep)
-`ifdef FORMAL
+`ifdef REFLEX_PROPS
 	,
 	.f_cache0(f_cache0)
 `endif
@@ -540,11 +548,13 @@ reflex_frame u_frame (
 	.b_byte  (ln_rx_byte)
 );
 
-`ifdef FORMAL
+`ifdef REFLEX_PROPS
 logic [63:0] f_cache0;
 
 // every proof starts from reset
+`ifdef FORMAL
 initial assume (!rst_n);
+`endif
 
 // The proofs cut the host port out (formal/*.sby): run, init, step, go,
 // FIFO traffic and memory writes are all free to do anything in any cycle.
@@ -557,9 +567,19 @@ always_ff @(posedge clk) begin
 	f_od_q   <= cfg_od;
 	f_filt_q <= cfg_filter;
 	f_lane_q <= lane_cfg;
+`ifdef FORMAL
 	if (rst_n && f_age != 4'd0) assume (cfg_od == f_od_q);
 	if (rst_n && f_age != 4'd0) assume (cfg_filter == f_filt_q);
 	if (rst_n && f_age != 4'd0) assume (lane_cfg == f_lane_q);
+`else
+	// simulation: the host rule the proofs rely on (docs/datasheet.md
+	// section 8), checked whenever the engine runs
+	if (rst_n && f_age != 4'd0 && active) begin
+		assert (cfg_od == f_od_q);
+		assert (cfg_filter == f_filt_q);
+		assert (lane_cfg == f_lane_q);
+	end
+`endif
 end
 
 // ===================================================================
@@ -576,10 +596,18 @@ end
 // Sampling edge + 3 more edges = 4 clock edges, never 3, never 5.
 // The same is proven for "drive 0" and for a falling edge.
 // ===================================================================
+`ifdef FORMAL
 (* anyconst *) logic [3:0] f_p;
 (* anyconst *) logic [3:0] f_c;
 (* anyconst *) logic       f_fall;     // trigger on fall instead of rise
 (* anyconst *) logic       f_low;      // drive 0 instead of 1
+`else
+// simulation: pin 0 and channel 0, rising edge, drive 1
+logic [3:0] f_p = 4'd0;
+logic [3:0] f_c = 4'd0;
+logic       f_fall = 1'b0;
+logic       f_low = 1'b0;
+`endif
 
 logic [3:0]  f_age;
 logic [12:0] f_pin1, f_pin2, f_pin3;
@@ -640,8 +668,8 @@ always_ff @(posedge clk) begin
 	// channel still holds the value it had in the trigger cycle. Together
 	// with the assertion above this pins the reaction to exactly 4 edges.
 	if (rst_n && f_t1 && !f_init_t && !f_passed) begin
-	if (f_c >= 4'd8) assert (out_val[f_c] == f_val_t);
-	else             assert (out_oe[f_c[2:0]] == f_oe_t && out_val[f_c] == f_val_t);
+	if (f_c >= 4'd8) begin assert (out_val[f_c] == f_val_t); end
+	else             begin assert (out_oe[f_c[2:0]] == f_oe_t && out_val[f_c] == f_val_t); end
 	end
 end
 

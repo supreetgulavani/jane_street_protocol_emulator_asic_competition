@@ -19,6 +19,8 @@
 #                  summary of src/, never-run lines in build/cov_annotated,
 #                  plus functional coverage (build/fcov.json)
 #   make fcov      functional coverage alone, on the Icarus RTL run
+#   make sim-assert  the proofs' assertions checked during the RTL suite
+#                  (Verilator --assert)
 #   make random    constrained-random programs in lockstep with the model
 #                  (SEEDS=40 CYCLES=20000 SEED=1000 by default; any can be set)
 #   make verify    everything that checks the design, in order: lint, compiler
@@ -37,7 +39,7 @@ SEEDS    ?= 40
 CYCLES   ?= 20000
 SEED     ?= 1000
 
-.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl coverage fcov random verify verification regress harden clean
+.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl coverage fcov sim-assert random verify verification regress harden clean
 
 lint:
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module $(TOP) $(SRC)
@@ -129,6 +131,19 @@ coverage:
 	"$(VLT_DIR)/verilator_coverage" --annotate build/cov_annotated build/coverage.dat
 	$(PY) scripts/coverage_summary.py build/coverage.dat
 	$(PY) scripts/fcov_report.py build/fcov.json
+
+# The proofs' assertions checked in simulation: the RTL suite under
+# Verilator with --assert and REFLEX_SVA, which turns on the property blocks
+# of reflex_core, _data, _io, _rules and _seq (the lane and frame-buffer
+# proofs are single-module harnesses and stay proof-only). A failed
+# assertion stops the simulation with its file and line. USEBEFOREDECL:
+# two proof signals are used above their declaration, which Yosys accepts.
+sim-assert:
+	@command -v cocotb-config >/dev/null 2>&1 || { echo "make sim-assert: cocotb not found: source .venv/bin/activate"; exit 1; }
+	@test -x "$(VLT_DIR)/verilator" || { echo "make sim-assert: no Verilator in $(VLT_DIR); set VLT_DIR (5.036 or newer)"; exit 1; }
+	cd test && COMPILE_ARGS="--assert --timing -Wno-fatal -Wno-USEBEFOREDECL -DREFLEX_SVA" \
+	  $(MAKE) SIM=verilator VERILATOR_BIN_DIR="$(VLT_DIR)" SIM_BUILD=sim_build/sva
+	cd test && $(PY) -m cocotb_tools.check_results results.xml
 
 # Functional coverage alone, on the usual RTL run (Icarus).
 fcov:

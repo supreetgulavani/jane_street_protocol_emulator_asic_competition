@@ -311,8 +311,8 @@ end
 initial begin f_hgap = 7'd127; f_pgap = 4'd15; f_ogap = 4'd15; end
 
 always_comb begin
-	if (!f_pv) assume (!rst_n);
-	else       assume (rst_n);
+	if (!f_pv) begin assume (!rst_n); end
+	else       begin assume (rst_n); end
 	if (f_pv && f_exec_q) assume (!exec);
 	if (f_pv && f_push_q) assume (!b_push);
 	if (f_pv && f_pop_q)  assume (!b_pop);

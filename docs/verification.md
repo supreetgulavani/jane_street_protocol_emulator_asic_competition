@@ -157,6 +157,7 @@ are run separately.
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added): 109 of 109 pass at ebcd922 (27 Dec 2026), 2 h 01 min on the runner. Before that 21 modules, 108 of 108 at 199bdec, 1 h 36 min. Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
 | Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 27 Dec 2026, RTL of 26c4e10: the suite passes under Verilator too (127 of 127 in 30 modules). Over `src/`: line 97.9% (522 of 533), branch 96.9% (623 of 643), expression 88.9% (908 of 1 021), toggle 86.3% (11 142 of 12 904). See [Code coverage](#code-coverage) |
+| Proof assertions in simulation | `make sim-assert` (Verilator `--assert`, `REFLEX_SVA`) | 27 Dec 2026: the property blocks of `reflex_core`, `_data`, `_io`, `_rules` and `_seq` compile into the simulation; `test_core` passes with them, and the M4 priority bug is stopped by the assertion at `reflex_rules.sv:202`. Full suite: 127 of 127 in 30 modules with 62 assertion checks compiled in; none fired, the host-configuration rule included. See [Proof assertions in simulation](#proof-assertions-in-simulation) |
 | Functional coverage (bins sampled from the reference model) | `test/fcov.py`, `scripts/fcov_report.py`, `make fcov` (also in `make coverage`) | 27 Dec 2026: 166 of 181 bins (91.7%) over the RTL suite, 17 of 23 groups complete. See [Functional coverage](#functional-coverage) |
 
 `cocotbext-uart/spi/i2c` were not used; the bus models are small and written
@@ -425,6 +426,40 @@ None of these lines is exercised by a passing test, so they are checked
 only by the proofs that cover them (the lane's CRC and stuffing, the frame
 buffer's ports) or not at all. Directed tests for the receive errors and
 the CAN stuff bit after the CRC are the cheapest to add.
+
+## Proof assertions in simulation
+
+The proofs' assertions are also compiled into the simulation, so every
+cycle of every test checks them on real protocol traffic, not only within
+the proof's search depth. A macro, `REFLEX_SVA`, switches on the property
+blocks of `reflex_core`, `reflex_data`, `reflex_io`, `reflex_rules` and
+`reflex_seq` (`FORMAL` still does as well); a harden defines neither, so the
+netlist does not change. `make sim-assert` runs the suite under Verilator
+with `--assert`; a failed assertion stops the simulation with its file and
+line.
+
+What changes in simulation:
+
+- **The solver's free choices are fixed.** The 4-cycle property and the
+  pin-action property take "any pin" and "any channel" (`anyconst`) in the
+  proof; in simulation they check pin 0 and channel 0.
+- **Assumptions about the host become checks.** The proof assumes the host
+  never rewrites CHAN_CFG, FILTER or LANE_CFG; a load does write them, while
+  the engine is stopped. In simulation this is an assertion while the engine
+  runs, which is the host rule of `docs/datasheet.md` section 8.
+- **Left proof-only:** the lane and frame-buffer proofs. They are
+  single-module harnesses whose assumptions describe an environment (reset
+  only at the start, the configuration held for the whole proof, host
+  requests spaced out), which a full-chip run that restarts between tests
+  does not meet.
+
+Found while doing this: `if (c) assert (p); else assert (q);` reads two
+ways. By the standard the `else` is the assertion's fail action, which is
+how Verilator reads it; Yosys reads it as the `if`'s else branch, which is
+what was meant. Four such places (in `reflex_core`, `reflex_lane` and
+`reflex_frame`) now have `begin`/`end`, so every tool reads them as Yosys
+did; the proofs were re-run and pass, and every `make mutate` anchor still
+matches.
 
 ## Functional coverage
 
