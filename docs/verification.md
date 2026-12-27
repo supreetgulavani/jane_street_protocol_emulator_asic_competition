@@ -108,7 +108,9 @@ proof models the memory as returning any byte: it covers addresses,
 order, counts and the port, not what is stored), the host port
 framing, timer arithmetic, data-path ops and the compiler by proof (tested
 only); the lane's bit timing and Manchester receive decoding by proof (the
-lane proof covers what is sent and the bit stream after decoding). No coverage numbers have been measured.
+lane proof covers what is sent and the bit stream after decoding). Code
+coverage of the RTL suite is measured (see [Code coverage](#code-coverage)):
+97.9% of lines, 96.9% of branches; functional coverage is not measured yet.
 The FPGA build and a simulation of the board path exist (`fpga/`); results
 on the board are not recorded here.
 
@@ -117,6 +119,7 @@ on the board are not recorded here.
 | Purpose | Tool | Version used here | Run with |
 |---|---|---|---|
 | Lint | Verilator `--lint-only -Wall` | 5.055 (devel) | `make lint` |
+| Code coverage | Verilator `--coverage` (OSS CAD Suite) | 5.055 (devel) | `make coverage` |
 | RTL and gate-level simulation | Icarus Verilog | RTL: 12.0 (local). Gate level: 13 in CI; 14 (OSS CAD Suite) locally, because with 12 the netlist outputs stay X from the first cycle. `make gl` checks the version and falls back to OSS CAD Suite's | `make sim`, `make gl` |
 | Testbench, bus models, lockstep | cocotb, Python | cocotb 2.1.0.dev0, Python 3.11 | `make sim` |
 | Smoke test without Python | plain Verilog testbench, Icarus (`test/smoke/tb_smoke.v`) | Icarus 12.0 | `make smoke` |
@@ -153,7 +156,8 @@ are run separately.
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
 | Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added; before that 21 modules, 108 of 108 pass at 199bdec, 1 h 36 min). Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
-| Coverage numbers | | not measured |
+| Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 27 Dec 2026, RTL of 26c4e10: the suite passes under Verilator too (127 of 127 in 30 modules). Over `src/`: line 97.9% (522 of 533), branch 96.9% (623 of 643), expression 88.9% (908 of 1 021), toggle 86.3% (11 142 of 12 904). See [Code coverage](#code-coverage) |
+| Functional coverage | | not measured |
 
 `cocotbext-uart/spi/i2c` were not used; the bus models are small and written
 here from the specifications.
@@ -380,6 +384,47 @@ those missed it. The control, with no change, must pass all of them.
 Every mutant was caught by the directed tests, so the protocol tests did
 not have to run on any of them. The run takes about 25 minutes, most of it
 the control.
+
+## Code coverage
+
+`make coverage` runs the whole RTL suite under Verilator 5.055 with line,
+branch, expression and toggle coverage, then
+`scripts/coverage_summary.py` sums the points in `src/` (the testbench and
+IHP's SRAM model are left out). This was also the suite's first full run on
+a second simulator: all 127 tests pass under Verilator as under Icarus.
+
+| | Hit | Points | |
+|---|---|---|---|
+| Line | 522 | 533 | 97.9% |
+| Branch | 623 | 643 | 96.9% |
+| Expression | 908 | 1 021 | 88.9% |
+| Toggle | 11 142 | 12 904 | 86.3% |
+
+Per file, lines and branches are 100% in `reflex_io`, `reflex_rules`,
+`reflex_seq` and `reflex_timer`, and lines also in `reflex_core` and
+`reflex_host`. The least covered is `reflex_lane` (94.5% of lines, 93.6% of
+branches). What never ran falls into three groups:
+
+- **Pin numbers 13 to 15 in a configuration.** Pass-through and the lane's
+  RX pin read 0 for a pin past the last one (`reflex_core.sv` 395 and 396,
+  `reflex_lane.sv` 153). No program sets such a pin; the guards are there so
+  that a bad value reads a constant.
+- **Lane receive errors no test provokes:** a Manchester bit without its
+  mid-bit edge (`reflex_lane.sv` 433), a CAN stuff error (482), data where
+  an HDLC flag must be (469), and a CAN extended frame, which the lane
+  reports as an error (525).
+- **Data-dependent corners:**
+  - a CAN frame whose CRC ends in a run of equal bits, so that a stuff bit
+    follows the CRC (`reflex_lane.sv` 510 and 537);
+  - a short first byte sent MSB first (255);
+  - the data path sampling channel 7 (`reflex_data.sv` 108);
+  - two frame-buffer cases: a slot RX start (`reflex_frame.sv` 184) and a
+    TX write while a prefetch of the old frame is out (200).
+
+None of these lines is exercised by a passing test, so they are checked
+only by the proofs that cover them (the lane's CRC and stuffing, the frame
+buffer's ports) or not at all. Directed tests for the receive errors and
+the CAN stuff bit after the CRC are the cheapest to add.
 
 ## Bug log
 

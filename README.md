@@ -183,6 +183,8 @@ to catch what the others miss:
 5. **The compiler as a static timing checker**, as above.
 6. **Gate level.** The cocotb suite runs on the post-route netlist in CI,
    with the IHP SRAM model.
+7. **Code coverage.** Run under Verilator, the suite reaches 97.9% of the
+   RTL's lines and 96.9% of its branches; what it misses is listed.
 
 The bug log keeps a score per layer. Most bugs were in programs, bus models
 and the proofs. The frame buffer proof found the only two design errors in
@@ -256,6 +258,7 @@ USB-UART ([fpga/README.md](fpga/README.md)).
     make formal          # SymbiYosys + Yices: the proofs
     make mutate          # deliberate bugs the proofs must catch
     make random          # constrained-random programs in lockstep (SEEDS=40 CYCLES=20000)
+    make coverage        # the RTL suite under Verilator with code coverage
     make verify          # all of the above except mutate, in order, with a summary
 
 See a program refused:

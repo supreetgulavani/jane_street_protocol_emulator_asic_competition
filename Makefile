@@ -15,6 +15,8 @@
 #   make synth     Yosys synthesis check + cell counts
 #   make gl        gate-level suite on test/gate_level_netlist.v (checks what it
 #                  needs first; about 4 h locally, COCOTB_TEST_MODULES=... for a subset)
+#   make coverage  code coverage: the RTL suite under Verilator (about 30 min);
+#                  summary of src/, never-run lines in build/cov_annotated
 #   make random    constrained-random programs in lockstep with the model
 #                  (SEEDS=40 CYCLES=20000 SEED=1000 by default; any can be set)
 #   make verify    everything that checks the design, in order: lint, compiler
@@ -33,7 +35,7 @@ SEEDS    ?= 40
 CYCLES   ?= 20000
 SEED     ?= 1000
 
-.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl random verify verification regress harden clean
+.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl coverage random verify verification regress harden clean
 
 lint:
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module $(TOP) $(SRC)
@@ -106,6 +108,21 @@ gl:
 	$(MAKE) -C test clean && \
 	OSS_CAD_SUITE="$(OSS_CAD)" $(MAKE) -C test GATES=yes PDK_ROOT="$(GL_PDK_ROOT)" ICARUS_BIN_DIR="$$d"
 	cd test && $(PY) -m cocotb_tools.check_results results.xml
+
+# Code coverage: the RTL suite under Verilator (5.036 or newer, which cocotb
+# needs; OSS CAD Suite's by default) with line, branch, expression and
+# toggle coverage. Writes build/coverage.dat, an annotated copy of every
+# source in build/cov_annotated (never-run lines marked %000000) and prints
+# the src/ summary.
+VLT_DIR ?= $(OSS_CAD)/bin
+coverage:
+	@command -v cocotb-config >/dev/null 2>&1 || { echo "make coverage: cocotb not found: source .venv/bin/activate"; exit 1; }
+	@test -x "$(VLT_DIR)/verilator" || { echo "make coverage: no Verilator in $(VLT_DIR); set VLT_DIR (5.036 or newer)"; exit 1; }
+	cd test && COMPILE_ARGS="--coverage --timing -Wno-fatal" $(MAKE) SIM=verilator VERILATOR_BIN_DIR="$(VLT_DIR)" SIM_BUILD=sim_build/cov
+	cd test && $(PY) -m cocotb_tools.check_results results.xml
+	@mkdir -p build && mv test/coverage.dat build/coverage.dat
+	"$(VLT_DIR)/verilator_coverage" --annotate build/cov_annotated build/coverage.dat
+	$(PY) scripts/coverage_summary.py build/coverage.dat
 
 random:
 	rm -f test/results.xml test/random_summary.txt
