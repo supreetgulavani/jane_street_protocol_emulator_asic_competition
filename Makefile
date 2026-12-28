@@ -154,11 +154,11 @@ fcov:
 	$(PY) scripts/fcov_report.py build/fcov.json
 
 random:
-	rm -f test/results.xml test/random_summary.txt
+	rm -f test/results.xml test/random_summary.txt test/random_summary_structured.txt
 	$(MAKE) -C test COCOTB_TEST_MODULES=test_random REFLEX_SEEDS=$(SEEDS) \
-	        REFLEX_RANDOM_CYCLES=$(CYCLES) REFLEX_SEED_BASE=$(SEED)
+	        REFLEX_SSEEDS=$(SEEDS) REFLEX_RANDOM_CYCLES=$(CYCLES) REFLEX_SEED_BASE=$(SEED)
 	cd test && $(PY) -m cocotb_tools.check_results results.xml
-	@cat test/random_summary.txt
+	@cat test/random_summary.txt test/random_summary_structured.txt
 
 # Each step stops the run if it fails, so reaching the end means all passed.
 verify: lint compiler prog smoke sim formal random

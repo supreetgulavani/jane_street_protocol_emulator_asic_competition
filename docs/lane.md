@@ -64,7 +64,11 @@ lane does *every bit*.
                  ^ ops from the executing rule      | events to the matcher
 ```
 
-- **Bit timer:** cycles per bit (per half-bit in Manchester and BMC), 16 bits.
+- **Bit timer:** cycles per bit (per half-bit in Manchester and BMC), 16 bits,
+  at least 2. An NRZ or NRZI receiver needs at least 3: it restarts the
+  timer at half a bit on every edge and samples half a bit plus a cycle
+  later, so at 2 an edge in every bit comes before the sample (found
+  28 Dec 2026; the compiler refuses it).
 - **TX:** takes bytes from the TX FIFO or the frame buffer, shifts them out
   LSB or MSB first, inserts stuff bits, line-codes them onto one pin or a
   complementary pair, and can append the CRC (optionally inverted) at the end.

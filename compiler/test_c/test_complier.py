@@ -344,10 +344,36 @@ def test_lane_line_and_ops():
     bad("lane code manchester rate 10MHz tx y\nstate S:\n  on a rise: lane tx\n",
         r"whole number")                                              # 50 MHz: 2.5 cycles
     bad("state S:\n  on a rise: lane tx\n", r"no 'lane' line")
+    # NRZ receive needs 3 cycles a bit (found by test_frame's contention
+    # test); sending at 2 is fine
+    bad("lane code nrz rate 25MHz rx a\nstate S:\n  on a rise: lane rx\n",
+        r"NRZ receive needs at least 3")                              # 50 MHz: 2 cycles
+    bad("lane code nrzi rate 25MHz tx od rx od\nstate S:\n  on a rise: lane rx\n",
+        r"NRZ receive needs at least 3")
+    compile_text(HDR + "lane code nrz rate 25MHz tx y\nstate S:\n  on a rise: lane tx\n")
+    compile_text(HDR + "lane code nrz rate 16.6667MHz rx a\nstate S:\n  on a rise: lane rx\n")
     # equal-bit stuffing after every bit can never be met (found by the lane proof)
     bad("lane code nrz rate 1MHz stuff equal 1 tx y\nstate S:\n  on a rise: lane tx\n",
         r"stuff equal needs a run length of 2 to 7")
 
+
+
+def test_rate_rounding_warning():
+    """A time constant more than 1% off once rounded to whole cycles, or to
+    the timer scale, gets a warning (it still compiles); none of the
+    programs in programs/ gets one at its own clock."""
+    uart = "pin tx = out[0] idle 1\nconst BIT = 115200 baud\nstate S:\n  on host_go: timer A = BIT -> S\n"
+    off = [w for w in compile_text("clock 1MHz\n" + uart).warnings if "% off" in w]
+    assert len(off) == 1 and "+3.68% off" in off[0], off
+    assert not [w for w in compile_text("clock 60MHz\n" + uart).warnings if "% off" in w]
+    # 1 ms is 60000 cycles; at scale 32768 the timer waits 2 x 32768 = 65536
+    scaled = ("clock 60MHz\ntimer A scale 32768\npin y = out[0] idle 0\nconst T = 1ms\n"
+              "state S:\n  on host_go: timer A = T -> S\n  on timer A: drive y 1 -> S\n")
+    off = [w for w in compile_text(scaled).warnings if "% off" in w]
+    assert len(off) == 1 and "timer A scale 32768, +9.23% off" in off[0], off
+    for f in sorted(PROGRAMS.glob("*.rfx")):
+        img = compile_text(f.read_text(), f.name)
+        assert not [w for w in img.warnings if "% off" in w], (f.name, img.warnings)
 
 
 def test_lane_hdlc_flags():

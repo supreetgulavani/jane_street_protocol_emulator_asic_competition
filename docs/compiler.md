@@ -130,11 +130,16 @@ Errors (no output is produced):
 | pin directions | `'a' is a dedicated input and cannot be driven` |
 | **open drain** | `open-drain pin 'sda' is never driven high; use 'release sda'` |
 | **timer vs busy window** | `timer A = T_PULSE is 3 cycles (50 ns), but the rule that follows cannot run sooner than 7 cycles (116.667 ns) after this one: it changes state, and the rule fetch takes 6 cycles` |
+| lane rate | `lane: rate 10MHz needs 2.5 cycles per half-bit at 50 MHz; it must be a whole number, at least 2`; `NRZ receive needs at least 3` (cycles a bit) |
 | **deadlines** | below |
 
 Warnings: unreachable states, a rule shadowed by an earlier unconditional rule
 with the same trigger, overlapping conditional triggers, an `always` rule
-that spins in place, `drive ... data` in a rule that loads a new byte.
+that spins in place, `drive ... data` in a rule that loads a new byte, and
+a time constant more than 1% off its written time once rounded to whole
+cycles or to its timer's scale (`constant BIT = 115200 baud is 9 cycles at
+1 MHz, +3.68% off (whole cycles); check the protocol's tolerance`). The
+listing's Timing section gives every constant's error, warned or not.
 
 ## Deadlines: timing proved at compile time
 

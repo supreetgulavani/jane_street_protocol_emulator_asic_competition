@@ -176,18 +176,19 @@ to catch what the others miss:
    including a first version that proved nothing.
 3. **A cycle-accurate reference model** in Python runs beside the RTL in
    every test and must agree on every clock edge. Random programs are run
-   against it in lockstep too.
+   against it in lockstep too, some of them built to keep the lane and the
+   frame buffer busy.
 4. **Bus models and timing checkers** for each protocol, written from the
    specification rather than from the RTL. They are the independent
    evidence, since the model and the RTL share an author.
 5. **The compiler as a static timing checker**, as above.
 6. **Gate level.** The cocotb suite runs on the post-route netlist in CI,
    with the IHP SRAM model.
-7. **Code coverage.** Run under Verilator, the suite reaches 99.4% of the
-   RTL's lines and 98.3% of its branches, after directed tests for what
+7. **Code coverage.** Run under Verilator, the suite reaches 99.6% of the
+   RTL's lines and 98.6% of its branches, after directed tests for what
    the first run missed; functional coverage, sampled
-   from the reference model, hits 166 of 181 feature bins. What each
-   misses is listed.
+   from the reference model, hits 180 of 181 feature bins (the last cannot
+   happen). What each misses is listed.
 
 The bug log keeps a score per layer. Most bugs were in programs, bus models
 and the proofs. The frame buffer proof found the only two design errors in

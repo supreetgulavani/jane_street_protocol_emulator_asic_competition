@@ -247,3 +247,31 @@ async def can_stuff_error_ignored(dut):
     frame = (0x000, [0x00], False)
     await ignored_then_good(b, node, frame, [0x00])
     assert node.errors == ["stuff error at raw bit 5"], node.errors
+
+
+@cocotb.test()
+async def can_dlc_above_8(dut):
+    """CAN 2.0: a DLC of 9 to 15 still means 8 data bytes. The model sends
+    a frame with DLC 12: REFLEX takes 8 bytes, checks the CRC after them and
+    acknowledges; the bus log keeps the DLC as sent. Then REFLEX sends one
+    with DLC 15 and 8 bytes, which the model receives."""
+    b, img, node = await setup(dut)
+    data = [0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE]
+    ident = 0x3A5
+    hdr = C.reflex_bytes(ident, data)[:2] + [((ident & 1) << 7) | 12]
+    node.pending.append((ident, data, False, 12))
+    assert await event(b) == 0
+    await until(lambda: node.sent)
+    assert node.sent[0][0] == ident, "REFLEX acknowledged it"
+    assert await bus_log(b) == hdr + data
+
+    ident2 = 0x0C3
+    fr = C.reflex_bytes(ident2, data)[:2] + [((ident2 & 1) << 7) | 15] + data
+    await b.fbuf_write(0, fr)
+    await b.csr_write(I.CSR_CONST_ADDR, img.const_names.index("FRAME"))
+    await b.csr_write(I.CSR_CONST_DATA, len(fr) << 11)
+    await b.go()
+    assert await event(b) == 0, "acknowledged"
+    await until(lambda: len(node.received) == 2)
+    assert node.received[1] == (ident2, 0, data)
+    assert not node.errors and not node.ack_errors, (node.errors, node.ack_errors)

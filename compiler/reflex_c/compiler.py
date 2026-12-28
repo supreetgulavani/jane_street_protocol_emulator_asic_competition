@@ -223,6 +223,10 @@ class Image:
 _UNITS = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1.0}
 _FREQ = {"hz": 1.0, "khz": 1e3, "mhz": 1e6, "baud": 1.0}
 _NUM = r"(\d+(?:\.\d+)?)"
+# a time constant further than this from its written time, after rounding to
+# whole cycles (and to the timer scale), gets a warning: UART allows about
+# 2% per side, so 1% is a margin that still leaves room for the other end
+RATE_WARN_PCT = 1.0
 
 
 def _parse_time(text):
@@ -276,6 +280,7 @@ class _Compiler:
         self.msb_first = True
         self.consts = {}         # name -> (value, line, is_time)
         self.slot_consts = set() # constants declared as 'slot <addr> [len <n>]'
+        self.const_secs = {}     # name -> the time written, for time constants
         self.pins = {}
         self.match = 0
         self.mask = 0
@@ -384,6 +389,11 @@ class _Compiler:
                     self.timing.append(
                         f"{m.group(1)} = {m.group(2).strip()} -> {v} cycles "
                         f"= {actual * 1e9:g} ns (error {e:+.2f}%)")
+                    self.const_secs[m.group(1)] = secs
+                    if abs(e) > RATE_WARN_PCT:
+                        self.warn(f"constant {m.group(1)} = {m.group(2).strip()} is {v} "
+                                  f"cycles at {self.clock_hz / 1e6:g} MHz, {e:+.2f}% off "
+                                  "(whole cycles); check the protocol's tolerance")
             elif m := re.fullmatch(
                     r"pin\s+(\w+)\s*=\s*(uio|in|out)\[(\d)\]\s*(.*)", s):
                 self.parse_pin(*m.groups())
@@ -567,6 +577,13 @@ class _Compiler:
                           "at 1, so the first change is lost; idle it at 0")
         if L["rx"] is not None and L["rx"].kind == "out":
             self.err(f"lane: '{L['rx'].name}' is a dedicated output and cannot receive")
+        # NRZ RX restarts its bit timer at period/2 on every edge and samples
+        # period/2 + 1 cycles later; at 2 cycles a bit the next edge comes
+        # first, so a line that changes every bit is never sampled
+        if L["rx"] is not None and L["code"] in (I.LC_NRZ, I.LC_NRZI) and period < 3:
+            self.err(f"lane: rate {L['rate']} is {period} cycles per bit at "
+                     f"{self.clock_hz / 1e6:g} MHz; NRZ receive needs at least 3 (an "
+                     "edge in every bit would restart the bit timer before it samples)")
         self.lane = L
         self.timing.append(f"lane rate {L['rate']} -> {period} cycles per "
                            f"{'half-bit' if L['code'] in (I.LC_MAN, I.LC_BMC) else 'bit'}")
@@ -1204,6 +1221,14 @@ class _Compiler:
                             f"= {have * T_ns:g} ns (error {e:+.3f}%)")
                     if line not in self.timing:
                         self.timing.append(line)
+                        secs = self.const_secs.get(r.const_name)
+                        if secs:
+                            et = (have / self.clock_hz - secs) / secs * 100
+                            ec = (r.const_val / self.clock_hz - secs) / secs * 100
+                            if abs(et) > RATE_WARN_PCT and abs(ec) <= RATE_WARN_PCT:
+                                self.warn(f"timer {t} = {r.const_name} waits {have} cycles "
+                                          f"at timer {t} scale {1 << sh}, {et:+.2f}% off "
+                                          "its time; check the protocol's tolerance", r.line)
                     r.const_val = have          # what the timer really waits
             shifts[t] = sh
             if sh:

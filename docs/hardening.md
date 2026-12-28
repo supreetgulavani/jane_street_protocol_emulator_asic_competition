@@ -37,7 +37,8 @@ corner, the clock can come down: at 48 MHz (20.83 ns) the slow-corner
 setup slack would be about 4.4 ns. Each program states its clock
 (`clock 60MHz`) and is recompiled for another. The compiler refuses a
 program whose timing no longer fits: a lane half-bit must be a whole
-number of cycles, deadlines must still be met, and a timer must not be
+number of cycles (and an NRZ receiver needs at least 3 cycles a bit),
+deadlines must still be met, and a timer must not be
 shorter than the 7 cycles from one rule to the next state's. The suite runs
 at another clock with `REFLEX_CLOCK_MHZ=48` (the bench clock changes and
 every program the tests load is recompiled). Measured 27 Dec 2026:
@@ -53,7 +54,7 @@ every program the tests load is recompiled). Measured 27 Dec 2026:
 | CAN | 8 MHz | 10 of 10 |
 | PULSEWIRE | 8 MHz | 3 of 3 |
 | WS2812 | 20 MHz | 1 of 1 |
-| HDLC RX / TX | 2 / 8 MHz | RX 5 of 5; TX 0 of 2, see below |
+| HDLC RX / TX | 4 / 8 MHz | RX 5 of 5; TX 0 of 2, see below |
 | BMC (USB PD) at 300 kbit/s | 24 MHz, and 12 | 2 of 2 |
 | USB low-speed device | 60, 48, 30, 24 or 12 MHz (whole cycles per bit) | 5 of 5 |
 | 10BASE-T | 60 MHz (40 compiles, fails) | refused (2.5 cycles per half-bit) |
@@ -61,9 +62,10 @@ every program the tests load is recompiled). Measured 27 Dec 2026:
 - "Compiles down to" is the lowest of 60, 50, 48, 40, 32, 30, 25, 24, 20,
   16, 12, 10, 8, 4, 2 and 1 MHz at which the program compiles, with every
   clock above it compiling too. It is not the lowest clock at which a rate
-  stays in spec: timers round to whole cycles, and the compiler lists each
-  constant's rounding error without refusing it. 115200 baud is off by
-  less than 0.5% from 20 MHz up, but by 3.7% at 1 MHz.
+  stays in spec: timers round to whole cycles. The compiler lists each
+  constant's rounding error and warns above 1%, but does not refuse it.
+  115200 baud is off by less than 0.5% from 20 MHz up, but by 3.7% at
+  1 MHz.
 - **HDLC TX** has a cycle count tied to 60 MHz: `FIRST = 53 cycles` is a
   bit (60 cycles) less one rule fetch (7). At 48 MHz it must be 41, and
   the language cannot write it as "1 µs less 7 cycles". `pulsewire` does

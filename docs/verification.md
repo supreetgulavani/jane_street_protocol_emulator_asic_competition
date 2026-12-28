@@ -63,7 +63,15 @@ each layer is there to catch what the others cannot.
    host traffic (FIFO pushes and pops, go, step, halt, init, error clears),
    all in lockstep with the model. Its weakness is measured and stated:
    a seed exercises a median of 9 of its 32 rules, and it does not reach
-   the lane's protocol paths. The protocol tests cover those.
+   the lane's protocol paths. A second, structured generator (28 Dec 2026)
+   closes most of that gap. Every state's first rule moves on round a
+   cycle of all 8 states once timer B runs out, so no program sticks. The
+   lane is a loopback with a random line code, stuffing, end pattern, CRC
+   and frame options. The frame buffer is filled with the same random
+   bytes in the SRAM model and in the reference model, so rules load from
+   it, and the host reads and writes it and starts slot frames while the
+   lane and the rules use it. A seed of it exercises a median of 15 to 16
+   of its 32 rules and visits 7 or 8 of its 8 states.
 
 5. **Independent bus models written from the specifications.** Lockstep
    agreement is weaker than it looks, since the RTL and the model come from
@@ -144,22 +152,22 @@ are run separately.
 
 | Layer | Tool | Result |
 |---|---|---|
-| Lint | Verilator `-Wall` | clean (23 Dec 2026) |
-| Compiler + reference model | pytest | 76 of 76 pass (24 Dec 2026; every program's load checked to replace the previous one; deadlines checked against earlier rules of the same state) |
+| Lint | Verilator `-Wall` | clean (27 Dec 2026, RTL of 376a2ea) |
+| Compiler + reference model | pytest | 77 of 77 pass (28 Dec 2026, with the NRZ receive minimum and the rate-rounding warning; 24 Dec: every program's load checked to replace the previous one; deadlines checked against earlier rules of the same state) |
 | Smoke test, plain Verilog | Icarus, IHP SRAM macro model | pass (8 Dec 2026): ID, 20 of 20 edges answered in 4 clock edges, 2 UART bytes correct with a 521-clock bit (520.8 nominal). Fails as it should with one synchronizer flop removed (20 errors) |
-| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 126 of 126 pass in 29 modules (23 Dec 2026, `make verify`, with `test_reprogram`) |
+| RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 134 of 134 pass in 30 modules (27 Dec 2026, CI `test` at c576d51, 58 min on the runner; with the directed tests for code-coverage gaps). Before: 126 of 126 in 29 modules (23 Dec, `make verify`) |
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T, BMC, HDLC, Modbus RTU, LIN, DMX512, WS2812, IR NEC, Wiegand, MIDI, PULSEWIRE |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
-| Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach) |
-| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass. Re-run 26 Dec 2026 on the same RTL: same result |
+| Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach). Structured generator (28 Dec 2026, `structured_programs_lockstep`, same seeds and length): 6 seeds in the suite, no mismatch, 17 894 rule firings, rules per seed min 10, median 15, max 19, states visited min 5, median 7, max 8; 20 more seeds of 20 000 cycles (bases 2000 to 5000): no mismatch, 87 803 rule firings, rules per seed min 4, median 16, max 22, states visited min 4, median 8. On the netlist the SRAM is not reachable by name, so it runs there without frame-buffer loads |
+| Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass. Re-run 26 Dec 2026 on the same RTL: same result. After the property blocks moved under `REFLEX_PROPS` (376a2ea, 27 Dec): every proof passes again and every mutant's anchor line is still found (the full mutation run was not repeated; synthesis output is unchanged, the netlist identical) |
 | Simulation mutants (TIMER_SCALE, PIN_INV: logic outside the proofs) | `test/sim_mutate.py`, `make sim-mutate` | 12 of 12 bugs caught by the RTL suite (24 Dec 2026); the control (no change) passes `test_reconf` and the four protocol tests that use the features. See [Simulation mutants](#simulation-mutants) |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
-| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added): 109 of 109 pass at ebcd922 (27 Dec 2026), 2 h 01 min on the runner. Before that 21 modules, 108 of 108 at 199bdec, 1 h 36 min. Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
+| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added): 116 of 116 pass at c576d51 (27 Dec 2026, the directed tests included), 1 h 44 min on the runner; 109 of 109 at ebcd922, 2 h 01 min. Before that 21 modules, 108 of 108 at 199bdec, 1 h 36 min. Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
-| Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 27 Dec 2026: the suite passes under Verilator too, 134 of 134 in 30 modules (with the 7 directed tests written for the first run's gaps). Over `src/`: line 99.4% (530 of 533), branch 98.3% (632 of 643), expression 89.4% (913 of 1 021), toggle 86.5% (11 156 of 12 904); the first run (127 tests, RTL of 26c4e10) had 97.9% and 96.9%. See [Code coverage](#code-coverage) |
+| Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 28 Dec 2026: the suite passes under Verilator too, 137 of 137 in 30 modules (with the structured random generator, the frame-buffer contention test and the CAN DLC test). Over `src/`: line 99.6% (531 of 533), branch 98.6% (634 of 643), expression 90.3% (922 of 1 021), toggle 88.8% (11 458 of 12 904). 27 Dec, 134 tests with the 7 directed tests: 99.4% and 98.3%; the first run (127 tests, RTL of 26c4e10) had 97.9% and 96.9%. See [Code coverage](#code-coverage) |
 | Protocol suite at 48 MHz | `REFLEX_CLOCK_MHZ=48` (bench clock and every program recompiled) | 27 Dec 2026: 20 protocol modules (`test_ir_nec_rx` left out: it runs its program at 15 MHz on purpose); all pass except 10BASE-T and the SPI target at 5 MHz (both refused by the compiler) and HDLC TX (a constant in cycles); 10BASE-T at 40 MHz compiles and fails. See `hardening.md`, Running at a lower clock |
 | Proof assertions in simulation | `make sim-assert` (Verilator `--assert`, `REFLEX_SVA`) | 27 Dec 2026: the property blocks of `reflex_core`, `_data`, `_io`, `_rules` and `_seq` compile into the simulation; `test_core` passes with them, and the M4 priority bug is stopped by the assertion at `reflex_rules.sv:202`. Full suite: 127 of 127 in 30 modules with 62 assertion checks compiled in; none fired, the host-configuration rule included. See [Proof assertions in simulation](#proof-assertions-in-simulation) |
-| Functional coverage (bins sampled from the reference model) | `test/fcov.py`, `scripts/fcov_report.py`, `make fcov` (also in `make coverage`) | 27 Dec 2026: 166 of 181 bins (91.7%) over the RTL suite, 17 of 23 groups complete. See [Functional coverage](#functional-coverage) |
+| Functional coverage (bins sampled from the reference model) | `test/fcov.py`, `scripts/fcov_report.py`, `make fcov` (also in `make coverage`) | 27 Dec 2026: 166 of 181 bins (91.7%) over the RTL suite, 17 of 23 groups complete. 28 Dec, with the structured random generator and the frame-buffer contention test: 180 of 181 (99.4%); the last bin cannot happen. See [Functional coverage](#functional-coverage) |
 
 `cocotbext-uart/spi/i2c` were not used; the bus models are small and written
 here from the specifications.
@@ -394,14 +402,19 @@ branch, expression and toggle coverage, then
 `scripts/coverage_summary.py` sums the points in `src/` (the testbench and
 IHP's SRAM model are left out). This was also the suite's first full run on
 a second simulator: every test passes under Verilator as under Icarus
-(127 of 127 in the first run, 134 of 134 in the second).
+(127 of 127 in the first run, 134 of 134 in the second, 137 of 137 in the
+third).
 
-| | Points | First run (127 tests) | With the directed tests (134) |
-|---|---|---|---|
-| Line | 533 | 522, 97.9% | 530, 99.4% |
-| Branch | 643 | 623, 96.9% | 632, 98.3% |
-| Expression | 1 021 | 908, 88.9% | 913, 89.4% |
-| Toggle | 12 904 | 11 142, 86.3% | 11 156, 86.5% |
+| | Points | First run (127 tests) | With the directed tests (134) | With the structured random generator (137) |
+|---|---|---|---|---|
+| Line | 533 | 522, 97.9% | 530, 99.4% | 531, 99.6% |
+| Branch | 643 | 623, 96.9% | 632, 98.3% | 634, 98.6% |
+| Expression | 1 021 | 908, 88.9% | 913, 89.4% | 922, 90.3% |
+| Toggle | 12 904 | 11 142, 86.3% | 11 156, 86.5% | 11 458, 88.8% |
+
+The third run (28 Dec 2026) adds the structured random generator, the
+frame-buffer contention test and the CAN DLC test; the generator's busy lane
+and frame buffer account for most of the toggle gain.
 
 The first run found lines no test ran. Seven directed tests were then
 written, one for each gap (27 Dec 2026):
@@ -416,32 +429,35 @@ written, one for each gap (27 Dec 2026):
 | a CAN stuff error (482) | `test_can.can_stuff_error_ignored`; found bugs 21 and 22 |
 | `shift` from input channel 7 (`reflex_data.sv`) | `test_core.shift_from_input_channel_7` |
 
-Each now runs. In the second run every line is hit in `reflex_core`,
-`reflex_data`, `reflex_host`, `reflex_io`, `reflex_rules`, `reflex_seq` and
-`reflex_timer`, and every branch in the last five of those. What is left
-(line numbers of the current RTL):
+Each now runs. In the third run every line is hit except two, in
+`reflex_frame`, and every branch in `reflex_data`, `reflex_io`,
+`reflex_rules`, `reflex_seq` and `reflex_timer`. What is left (line numbers
+of the current RTL):
 
-- **Three lines never run.**
-  - The lane's RX pin reads 0 for a pin number past the last one
+- **Two lines never run,** both in the frame buffer: a prefetch of the old
+  frame still out when a slot TX restarts (`reflex_frame.sv` 184) or when the
+  host writes the TX setting (200); both drop it. Mutant F9 removes the drop
+  at line 184 and the frame buffer proof catches it. Line 200 is the same
+  drop on a host write and has no mutant of its own.
+- **Seven sides of a choice never taken:**
+  - the lane's RX pin reads 0 for a pin number past the last one
     (`reflex_lane.sv` 153), and pass-through does the same
-    (`reflex_core.sv` 403 and 404, the unused side of a ternary). No
-    program sets such a pin; the guards are there so that a bad value
-    reads a constant.
-  - Two frame-buffer cases: a prefetch of the old frame still out when a
-    slot TX restarts (`reflex_frame.sv` 184) or the host writes the TX
-    setting (200); both drop it. Mutant F9 removes the drop at line 184
-    and the frame buffer proof catches it. Line 200 is the same drop on a
-    host write and has no mutant of its own.
-- **One side of a choice never taken:** a lane period of 256 cycles or
-  more where the half-bit count is clamped (`reflex_lane.sv` 398); a
-  Manchester half-bit interval before the receiver has synchronized (436);
-  the sync-byte hunt LSB first (497); a CAN DLC above 8, which counts as 8
-  (524); one side of the rule-memory address mux (`reflex_host.sv` 254);
-  and one side of the pass-through output enable (`reflex_core.sv` 417).
+    (`reflex_core.sv` 403 and 404). No program sets such a pin; the guards
+    are there so that a bad value reads a constant;
+  - a lane period of 256 cycles or more, where the half-bit count is clamped
+    (`reflex_lane.sv` 398);
+  - the sync-byte hunt LSB first (497);
+  - one side of the rule-memory address mux (`reflex_host.sv` 254);
+  - one side of the pass-through output enable (`reflex_core.sv` 417).
+
+Two branches from the second run's list are now taken: a Manchester
+half-bit interval before the receiver has synchronized (`reflex_lane.sv`
+436, by the structured generator) and a CAN DLC above 8, which counts as 8
+(524, by `test_can.can_dlc_above_8`: DLC 12 received and DLC 15 sent, 8 data
+bytes each).
 
 These are checked only by the proofs that cover them (the lane's CRC and
-stuffing, the frame buffer's ports) or not at all. A CAN frame with
-DLC 9 to 15 is the cheapest one left to add.
+stuffing, the frame buffer's ports) or not at all.
 
 ## Proof assertions in simulation
 
@@ -487,37 +503,45 @@ bins in 23 groups. `scripts/fcov_report.py` merges the files and lists the
 bins no test hit. Random programs also use reserved field values (lane
 operation 7, for example); those are counted apart and are not bins.
 
-| Group | Bins | Hit |
-|---|---|---|
-| Trigger source and edge | 30 | 26 |
-| Trigger pin | 13 | 13 |
-| Qualifier | 9 | 8 |
-| Timer condition, matching priority (rule 0 to 3 wins, two or more match) | 9 | 9 |
-| Actions: both pin actions, data op, sample source, counter op, timer op | 44 | 44 |
-| Next state (stay, move, call, return), each alternate condition taken and not taken, the four flags | 14 | 14 |
-| Lane and frame-buffer ops | 9 | 9 |
-| Lane TX and RX: line code, stuffing, end pattern | 19 | 18 |
-| Lane CRC: width class, reflected, inverted | 6 | 5 |
-| Frame-buffer contention: two ports asking in the same cycle | 10 | 2 |
-| FIFO full, every error bit | 7 | 7 |
-| Options: glitch filter, pin inversion, the three timer scales, both pass-through routes, open drain, bit order | 11 | 11 |
-| **All** | **181** | **166 (91.7%)** |
+| Group | Bins | Hit, 27 Dec | Hit, 28 Dec |
+|---|---|---|---|
+| Trigger source and edge | 30 | 26 | 30 |
+| Trigger pin | 13 | 13 | 13 |
+| Qualifier | 9 | 8 | 9 |
+| Timer condition, matching priority (rule 0 to 3 wins, two or more match) | 9 | 9 | 9 |
+| Actions: both pin actions, data op, sample source, counter op, timer op | 44 | 44 | 44 |
+| Next state (stay, move, call, return), each alternate condition taken and not taken, the four flags | 14 | 14 | 14 |
+| Lane and frame-buffer ops | 9 | 9 | 9 |
+| Lane TX and RX: line code, stuffing, end pattern | 19 | 18 | 19 |
+| Lane CRC: width class, reflected, inverted | 6 | 5 | 6 |
+| Frame-buffer contention: two ports asking in the same cycle | 10 | 2 | 9 |
+| FIFO full, every error bit | 7 | 7 | 7 |
+| Options: glitch filter, pin inversion, the three timer scales, both pass-through routes, open drain, bit order | 11 | 11 | 11 |
+| **All** | **181** | **166 (91.7%)** | **180 (99.4%)** |
 
-Not hit, by kind:
+On 27 Dec the bins not hit were trigger kinds no program uses ("timer A
+running" and "timer B running", "TX FIFO not empty" low as a trigger and
+as a qualifier, "lane busy" high), lane options no program uses (a CRC of
+8 bits or fewer, HDLC-flag stuffing on TX) and 8 of the 10 frame-buffer
+contention pairs. Two additions on 28 Dec reach all but one:
 
-- **Trigger kinds no program uses:** "timer A running" and "timer B
-  running" as triggers, "TX FIFO not empty" low (as a trigger and as a
-  qualifier), "lane busy" high. The random generator does not reach them
-  either (Next, item 1).
-- **Lane options no program uses:** a lane CRC of 8 bits or fewer (USB's
-  CRC-5 is not done on the lane in `usb_device`), and stuffing mode 3, HDLC
-  flags, on TX (HDLC TX uses plain ones stuffing). The lane proof covers
-  both: CRC width 5 and every stuffing mode are among its cover points.
-- **Frame-buffer contention:** only RX write with TX read, and a rule
-  access with a host write, met in the same cycle. The frame-buffer proof
-  covers the arbitration for every combination (no byte lost or invented,
-  every host request served within 6 cycles), so the other 8 pairs are
-  covered by proof, not by simulation.
+- the structured random generator (Approach, item 4) reaches the trigger
+  kinds, the lane options, and a rule access meeting an RX write, a TX
+  read and a host read;
+- `test_frame.fbuf_host_access_during_lane_traffic` makes 24 host writes
+  and 24 host reads, each started at a different one of the 24 cycles in
+  which the lane sends and receives a byte, during an 800-byte frame sent
+  from the buffer and received back into it. Host writes and reads meet
+  lane reads and lane writes in the same cycle, and every byte comes out
+  right (the frame, what the host read, what it wrote). The test asserts
+  that each of the four pairs met.
+
+The 28 Dec column is the 27 Dec suite run merged with runs of the changed
+modules (`test_random`, `test_frame`, `test_can`). The one bin left, a
+host write and a host read in the same cycle, cannot happen. A granted
+host write raises the host read request (the prefetch) for the next
+cycle, a waiting host read is served within 14 cycles (a frame-buffer
+proof property), and host strobes come at least 64 cycles apart.
 
 ## Bug log
 
@@ -545,6 +569,7 @@ Not hit, by kind:
 | 18 | The compiler accepted `stuff equal 1`, which no frame can meet: a stuff bit is due after every bit, stuff bits included, and the run on the wire then grows without limit. No program used it; the compiler now refuses it | lane proof (TX run limit, induction step) | compiler |
 | 21 | CAN node: a stuff error raises the lane error but does not stop RX (the bad bit counts as the stuff bit). `can_node` went to IDLE without stopping the receiver, so once the sender let go the idle line arrived as data and the bus log got a stray byte after the frame's real ones. Fixed in the program: `lane rx_stop` on a lane error while receiving | `test_can.can_stuff_error_ignored`, written for a code-coverage gap (27 Dec 2026) | program |
 | 22 | CAN node model: after a frame cut short on a dominant bit (its own stuff error), the idle loop read the line before the model's release took effect and received a phantom frame from the idle line | the same test (the model's error list) | bus model |
+| 23 | The compiler accepted an NRZ or NRZI receiver at 2 cycles a bit, which cannot work. The receiver restarts its bit timer at half a bit on every edge and samples half a bit plus one cycle later. At 2 cycles a bit the next edge comes first, so a line that changes every bit (a preamble) is never sampled and nothing is received, with no error. No program used it. The compiler now asks for at least 3 cycles a bit on NRZ receive (HDLC RX's lowest clock goes from 2 to 4 MHz) | `test_frame.fbuf_host_access_during_lane_traffic`, first written at 2 cycles a bit (28 Dec 2026) | compiler |
 
 Rows 14 to 17 are the ones recorded since 1 Dec; the protocol work of 2 to
 7 Dec may have found others that were fixed without an entry.
@@ -561,8 +586,8 @@ Design changes that came out of verification:
 Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
 non-vacuity check 1, mutation check 3 (all in the proof itself), lane proof 1
 (a compiler range, bug 18), RTL tests and lockstep 1 (bug 13, an RTL bug introduced while moving the code, not a design
-error), directed tests for coverage gaps 2 (bugs 21 and 22, a program and
-a bus model), frame buffer proof 2 (bugs 19 and 20, both design errors in the
+error), directed tests for coverage gaps 3 (bugs 21 to 23: a program, a
+bus model, a compiler range), frame buffer proof 2 (bugs 19 and 20, both design errors in the
 RTL, in the slot logic added on 3 Dec). Until the frame buffer proof, no
 design error in the RTL had been found. Lockstep could not have found 19 or
 20: the reference model had the same behaviour, because the RTL and the
@@ -608,9 +633,17 @@ comparison could not see them; each fix below came with a test that does.
 
 ## Next, in order
 
-1. Better random generator: in the 40-seed run a seed exercised a median of
-   9 of its 32 rules, and one exercised none (the program gets stuck in a
-   state whose triggers never come). Bias next states towards unvisited
-   states, include lane and frame-buffer traffic, and measure field coverage.
+1. sigrok's protocol decoders run over the simulated waveforms.
 2. Human review of the spec numbers in `checkers/` and of the bus models.
-3. Real devices: the FPGA board against a PC's USB port and Ethernet NIC.
+3. Real devices: the FPGA board, with a bitstream rebuilt from the final
+   RTL, against a PC's USB port and Ethernet NIC, an I2C EEPROM and an SPI
+   flash, with logic-analyser captures.
+4. More programs on the unchanged chip: protocols drawn at random from a
+   list committed beforehand, and MCTP over SMBus (chosen, and labelled
+   so).
+5. Compiler: let a constant be a time less some cycles, so that HDLC TX no
+   longer has a 60 MHz cycle count in it. (A warning for a constant more
+   than 1% off its time after rounding was added on 28 Dec 2026.)
+6. Random generator: the frame buffer on the netlist (fill the SRAM there
+   too), and a run of the structured generator under `make coverage` to
+   see which code-coverage points it adds.

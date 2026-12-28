@@ -9,6 +9,7 @@ model is on.
 import zlib
 
 import cocotb
+from cocotb.triggers import RisingEdge
 
 from bench import Bench
 from reflex_c import compile_text, isa as I
@@ -236,3 +237,81 @@ async def fbuf_fifo_tx_after_slot_tx(dut):
     await b.go()
     await b.wait_evt(timeout=5000)                    # 1 FIFO byte sent
     assert b.error == 0 and await b.errors() == 0
+
+
+BUSY = """
+clock 60MHz
+pin td = uio[2] idle 0
+const T_DRAIN = 1us
+lane code nrz rate 20MHz order lsb tx td rx td sync 0xD5
+state IDLE:
+  on host_go: lane rx -> GO
+state GO:
+  on always: lane tx -> TX
+state TX:
+  on lane done: timer A = T_DRAIN -> STOP
+state STOP:
+  on timer A: lane rx_stop; event -> IDLE
+"""
+
+
+@cocotb.test()
+async def fbuf_host_access_during_lane_traffic(dut):
+    """The host reads and writes the buffer while the lane sends an 800-byte
+    frame from it and receives it back into it, at 3 cycles a bit, the
+    fastest NRZ receive: a byte each way every 24 cycles. The host makes 24
+    writes and 24 reads, each started at a different one of the 24 phases
+    of the lane's byte cycle, so host requests meet lane reads and lane
+    writes in the same cycle. Every byte must still be right: the frame
+    received, the bytes the host read, the bytes it wrote."""
+    b = Bench(dut)
+    await b.start()
+    payload = [(k * 29 + 7) & 0xFF for k in range(800)]
+    wire = [0x55, 0x55, 0xD5] + payload
+    TX, RX, HOST = 0, 1024, 1900                    # host area: 1900..2047
+    host = [(k * 13 + 101) & 0xFF for k in range(2048 - HOST)]
+    await b.fbuf_write(TX, wire)
+    await b.fbuf_write(HOST, host)
+    await b.load(compile_text(BUSY))
+    await b.csr_write(I.CSR_FBUF_RX, I.FBUF_LANE | RX)
+    await b.csr_write(I.CSR_FBUF_TX, I.FBUF_LANE | (len(wire) << I.FBUF_LEN_SHIFT) | TX)
+    await b.csr_write(I.CSR_FBUF_ADDR, HOST)
+
+    pairs = {}                                      # (port, port) -> cycles
+    names = ["rule", "rx write", "tx read", "host write", "host read"]
+
+    async def watch():
+        while True:
+            await RisingEdge(dut.clk)
+            req = b.model.frame.req
+            on = [names[i] for i in range(5) if req[i]]
+            for i in range(len(on)):
+                for j in range(i + 1, len(on)):
+                    pairs[(on[i], on[j])] = pairs.get((on[i], on[j]), 0) + 1
+    w = cocotb.start_soon(watch())
+
+    await b.go()
+    c0, ptr = b.cycles, HOST
+    for phase in range(24):
+        for write in (True, False):
+            await b.cycles_wait((phase - (b.cycles - c0)) % 24 or 24)
+            if write:
+                v = (phase * 71 + 3) & 0xFF
+                await b.csr_write(I.CSR_FBUF_DATA, v)
+                host[ptr - HOST] = v
+            else:
+                v = (await b.csr_read(I.CSR_FBUF_DATA)) & 0xFF
+                assert v == host[ptr - HOST], f"host read {ptr}: {v:#04x}, want {host[ptr - HOST]:#04x}"
+            ptr += 1
+    assert not b.evt, "the frame ended before the host was done"
+    await b.wait_evt(timeout=40000)
+    w.cancel()
+    assert b.error == 0 and await b.errors() == 0
+    n = await b.csr_read(I.CSR_FBUF_RXCNT)
+    assert n >= len(payload), f"received {n} bytes, sent {len(payload)}"
+    assert await b.fbuf_read(RX, len(payload)) == payload, "the frame came back wrong"
+    assert await b.fbuf_read(HOST, len(host)) == host, "a host write was lost"
+    for p in (("rx write", "host write"), ("rx write", "host read"),
+              ("tx read", "host write"), ("tx read", "host read")):
+        assert pairs.get(p, 0) > 0, f"{p[0]} and {p[1]} never met: {pairs}"
+    dut._log.info(f"requests in the same cycle: {pairs}")
