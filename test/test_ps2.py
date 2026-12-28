@@ -48,6 +48,12 @@ async def ps2_scancodes_with_odd_parity(dut):
     assert not h.parity_errors, h.parity_errors
     check_timing(h)
     assert b.error == 0
+    # sigrok's ps2 decoder (libsigrokdecode 0.5.3) takes 12 falling CLK edges
+    # a frame, the 12th being the next frame's start bit, so only the first
+    # of back-to-back frames decodes; it has no host-to-device side either
+    b.sigrok("ps2", {"clk": f"uio{CLK}", "data": f"uio{DAT}"}, "ps2=start-bit:word:parity-ok:parity-err:stop-bit",
+             ["Start bit", "Data: 1c", "Parity OK", "Stop bit"], parse=None,
+             combine=lambda got: got[:4])
 
 
 @cocotb.test()

@@ -24,6 +24,7 @@ fpga/sim/results.xml
 fpga/sim/__pycache__/
 test/random_summary.txt
 test/random_summary_structured.txt
+test/sigrok_out/
 
 # working notes, kept local only
 docs/agenda.md

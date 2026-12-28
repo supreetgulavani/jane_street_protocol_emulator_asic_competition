@@ -6,6 +6,8 @@ compared with the model's, then the model is stepped with the chip's inputs.
 Set REFLEX_LOCKSTEP=0 to switch the comparison off (faster, less checking).
 Set REFLEX_CLOCK_MHZ (e.g. 40) to run the chip at another clock: the bench
 clock changes and every program loaded with program() is compiled for it.
+Set REFLEX_SIGROK=1 to record the pins and check the bus traffic with sigrok's
+decoders where a test calls b.sigrok() (see sigrok.py).
 """
 
 import os
@@ -23,6 +25,7 @@ sys.path.insert(0, str(ROOT))
 from reflex_c import isa as I  # noqa: E402
 from reflex_c.model import Model  # noqa: E402
 import fcov  # noqa: E402
+import sigrok as SR  # noqa: E402
 
 CLOCK_MHZ = os.environ.get("REFLEX_CLOCK_MHZ")
 # 60 MHz is 16666 ps (60.002 MHz): cocotb needs an even number of 1 ps steps
@@ -49,6 +52,7 @@ class Bench:
         self.record_fired = False
         self._mon = None
         self.fcov = fcov.get()    # functional coverage, when REFLEX_FCOV is set
+        self.cap = bytearray() if SR.ENABLED else None   # pins, 4 bytes a cycle
 
     # ------------------------------------------------------------- plumbing
     def _apply(self):
@@ -103,6 +107,9 @@ class Bench:
         while True:
             await RisingEdge(self.clk)
             self.cycles += 1
+            if self.cap is not None:
+                self.cap += bytes((int(dut.uio_line.value), int(dut.ui_raw.value),
+                                   int(dut.uo_out.value), 0))
             if self.lockstep:
                 got = (int(dut.uo_out.value), int(dut.uio_out.value), int(dut.uio_oe.value))
                 exp = (m.uo_out, m.uio_out, m.uio_oe)
@@ -251,6 +258,36 @@ class Bench:
 
     async def cycles_wait(self, n):
         await ClockCycles(self.clk, n)
+
+    def sigrok(self, decoder, pins, ann, expect, options=None, stack=(),
+               parse=lambda t: int(t, 16), since=0, until=None, combine=None):
+        """With REFLEX_SIGROK set: decode the pins recorded from cycle `since`
+        (to cycle `until`, if given)
+        with sigrok's `decoder` (pins: decoder channel -> pin name, e.g.
+        {"rx": "out0"}; options and stacked decoders as sigrok-cli takes them;
+        ann: the -A filter) and assert that the decoded values, each passed
+        through parse (and the list through combine, if given), equal
+        expect. Returns them; does nothing otherwise."""
+        if self.cap is None:
+            return None
+        SR.count += 1
+        tag = f"{os.environ.get('COCOTB_TEST_MODULES', 'test')}_{SR.count}_{decoder}"
+        end = None if until is None else 4 * until
+        texts, path, cmd = SR.decode(bytes(self.cap[4 * since:end]), CLOCK_HZ, decoder,
+                                     pins, ann, options, stack, tag)
+        try:
+            got = [parse(t) for t in texts] if parse else texts
+            if combine:
+                got = combine(got)
+        except (ValueError, KeyError):
+            got = texts
+        assert got == list(expect), (
+            f"sigrok {decoder} read {got}, the test expected {list(expect)}; "
+            f"capture kept: {cmd}")
+        path.unlink()
+        self.dut._log.info(f"sigrok {'/'.join([decoder] + [n for n, _ in stack])} "
+                           f"({ann}): {len(got)} items agree")
+        return got
 
     async def wait_evt(self, timeout=2_000_000):
         for _ in range(timeout):

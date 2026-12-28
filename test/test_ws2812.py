@@ -38,6 +38,10 @@ async def ws2812_three_leds(dut):
     assert bad == [], f"timing outside the datasheet: {bad[:5]}"
     assert frames == [leds], f"decoded {frames}"
     assert b.error == 0
+    # sigrok's rgb_led_ws281x: one colour per LED, sent G, R, B
+    b.sigrok("rgb_led_ws281x", {"din": "out0"}, "rgb_led_ws281x=rgb",
+             [f"#{r:02x}{g:02x}{bl:02x}" for g, r, bl in zip(leds[0::3], leds[1::3], leds[2::3])],
+             parse=None)
     highs = sorted({round(n * NS) for lvl, n in _runs(box) if lvl})
     dut._log.info(f"WS2812: {len(leds)} bytes, high pulses {highs} ns")
 

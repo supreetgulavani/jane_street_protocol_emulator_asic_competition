@@ -23,6 +23,9 @@
 #                  (Verilator --assert)
 #   make random    constrained-random programs in lockstep with the model
 #                  (SEEDS=40 CYCLES=20000 SEED=1000 by default; any can be set)
+#   make sigrok    the protocol tests again, with the pins recorded and decoded
+#                  by sigrok's own protocol decoders (needs sigrok-cli: apt
+#                  install sigrok-cli, or SIGROK_CLI=/path/to/it); about 40 min
 #   make verify    everything that checks the design, in order: lint, compiler
 #                  and model tests, every program compiles, smoke, the RTL suite,
 #                  formal, random; ends with a summary. Alias: make verification
@@ -39,7 +42,7 @@ SEEDS    ?= 40
 CYCLES   ?= 20000
 SEED     ?= 1000
 
-.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl coverage fcov sim-assert random verify verification regress harden clean
+.PHONY: lint sim smoke prog compiler formal mutate sim-mutate synth gl coverage fcov sim-assert random sigrok verify verification regress harden clean
 
 lint:
 	verilator --lint-only -Wall -Wno-DECLFILENAME --top-module $(TOP) $(SRC)
@@ -159,6 +162,15 @@ random:
 	        REFLEX_SSEEDS=$(SEEDS) REFLEX_RANDOM_CYCLES=$(CYCLES) REFLEX_SEED_BASE=$(SEED)
 	cd test && $(PY) -m cocotb_tools.check_results results.xml
 	@cat test/random_summary.txt test/random_summary_structured.txt
+
+# The modules whose tests call b.sigrok(); see test/sigrok.py
+SIGROK_MODULES = test_uart,test_i2c,test_spi,test_can,test_onewire,test_ir_nec,test_lin,\
+	test_midi,test_jtag,test_swd,test_ps2,test_usb,test_wiegand,test_dmx512,test_modbus,test_ws2812
+
+sigrok:
+	rm -f test/results.xml test/sigrok_out/*.bin
+	$(MAKE) -C test COCOTB_TEST_MODULES=$(SIGROK_MODULES) REFLEX_SIGROK=1
+	cd test && $(PY) -m cocotb_tools.check_results results.xml
 
 # Each step stops the run if it fails, so reaching the end means all passed.
 verify: lint compiler prog smoke sim formal random

@@ -33,6 +33,40 @@ async def setup(dut, fast=False):
 
 LOG = 0x100                                     # the bus log in the frame buffer
 
+# sigrok's can decoder (libsigrokdecode 0.5.3), its annotations shortened:
+# ID:123 DATA DLC:2 0A 0B ACK, plus WARN:<text> for any warning it gives (a
+# bad delimiter, a reserved ID). It does not check the CRC (is_valid_crc is a
+# stub that returns True). Not used on a remote frame with DLC above 0 or a
+# DLC above 8: this decoder then expects a data field (FD lengths for a DLC
+# above 8), where ISO 11898-1 has none or 8 bytes.
+CAN_ANN = "can=id:rtr:dlc:data:ack-slot:warnings"
+
+
+def can_token(t):
+    if t.startswith("Identifier: "):
+        return f"ID:{int(t.split('0x')[1].rstrip(')'), 16):03X}"
+    if t.startswith("Remote transmission request: "):
+        return "RTR" if "remote" in t else "DATA"
+    if t.startswith("Data length code: "):
+        return "DLC:" + t.split(": ")[1]
+    if t.startswith("Data byte "):
+        return t.split("0x")[1].upper()
+    if t.startswith("ACK slot: "):
+        return t.split(": ")[1]
+    return "WARN:" + t
+
+
+def can_frame(ident, data=(), ack=True):
+    return ([f"ID:{ident:03X}", "DATA", f"DLC:{len(data)}"] + [f"{d:02X}" for d in data]
+            + ["ACK" if ack else "NACK"])
+
+
+def sigrok_can(b, *frames, fast=False, since=0):
+    """sigrok reads the frames on the bus line, in order (both nodes')."""
+    b.sigrok("can", {"can_rx": f"uio{CH}"}, CAN_ANN, [t for f in frames for t in f],
+             {"nominal_bitrate": 1_000_000 if fast else 500_000}, parse=can_token,
+             since=since)
+
 
 async def log_reset(b):
     """Received bytes go to the frame buffer from LOG on (FBUF_RX), frame
@@ -80,6 +114,7 @@ async def can_send_data_frame(dut):
     assert node.received == [(0x123, 0, data)]
     assert not node.errors, node.errors
     assert await bus_log(b) == C.reflex_bytes(0x123, data), "REFLEX's own frame, echoed"
+    sigrok_can(b, can_frame(0x123, data))
 
 
 @cocotb.test()
@@ -88,12 +123,16 @@ async def can_receive_and_acknowledge(dut):
     follows) and a frame with no data: REFLEX receives each into the bus
     log, checks the CRC and drives the ACK slot."""
     b, img, node = await setup(dut)
-    frames = [(0x456, [0xDE, 0xAD, 0xBE], False), (0x7F0, [], True), (0x001, [], False)]
+    # (0x7EF: CAN 2.0A forbids IDs with the top seven bits recessive, 0x7F0 up)
+    frames = [(0x456, [0xDE, 0xAD, 0xBE], False), (0x7EF, [], True), (0x001, [], False)]
     for ident, data, rtr in frames:
+        mark = b.cycles
         node.pending.append((ident, data, rtr, 4 if rtr else None))
         assert await event(b) == 0
         assert await bus_log(b) == C.reflex_bytes(ident, [], rtr)[:2] + \
             [((ident & 1) << 7) | (int(rtr) << 6) | (4 if rtr else len(data))] + data
+        if not rtr:                             # see CAN_ANN
+            sigrok_can(b, can_frame(ident, data), since=mark)
     assert [f[0] for f in node.sent] == [f[0] for f in frames], "every frame acknowledged"
     assert not node.ack_errors and not node.errors, (node.ack_errors, node.errors)
 
@@ -118,6 +157,7 @@ async def can_arbitration_lost_and_retried(dut):
     assert node.received == [(0x100, 0, [0x01, 0x02]), (0x200, 0, [0xAB])]
     assert await bus_log(b) == C.reflex_bytes(0x100, [1, 2]) + C.reflex_bytes(0x200, [0xAB])
     assert not node.errors, node.errors
+    sigrok_can(b, can_frame(0x100, [1, 2]), can_frame(0x200, [0xAB]))
 
 
 @cocotb.test()
@@ -136,6 +176,7 @@ async def can_arbitration_won(dut):
     assert node.received == [(0x0F0, 0, [0x5A, 0xA5]), (0x700, 0, [0x77])]
     assert await bus_log(b) == C.reflex_bytes(0x0F0, [0x5A, 0xA5]) + C.reflex_bytes(0x700, [0x77])
     assert not node.errors, node.errors
+    sigrok_can(b, can_frame(0x0F0, [0x5A, 0xA5]), can_frame(0x700, [0x77]))
 
 
 @cocotb.test()
@@ -147,6 +188,7 @@ async def can_no_acknowledge(dut):
     assert await event(b) == 1
     await until(lambda: node.received)
     assert node.received == [(0x055, 0, [0x42])]
+    sigrok_can(b, can_frame(0x055, [0x42], ack=False))
 
 
 @cocotb.test()
@@ -159,6 +201,7 @@ async def can_bad_crc_not_acknowledged(dut):
     assert await event(b) == 1
     await until(lambda: node.ack_errors)
     assert node.ack_errors[0] == 0x321 and not node.sent
+    sigrok_can(b, can_frame(0x321, [0x10, 0x20], ack=False))   # (sigrok: no CRC check)
 
 
 @cocotb.test()
@@ -174,6 +217,8 @@ async def can_1mbit(dut):
     assert node.received == [(0x6A5, 0, [0xC3, 0x3C, 0xFF, 0xFF]), (0x0F0, 0, [0] * 8)]
     assert node.sent and node.sent[0][0] == 0x0F0
     assert not node.errors, node.errors
+    sigrok_can(b, can_frame(0x6A5, [0xC3, 0x3C, 0xFF, 0xFF]), can_frame(0x0F0, [0] * 8),
+               fast=True)
 
 
 def ends_in_stuff(ident, data):
@@ -201,6 +246,7 @@ async def can_stuff_bit_after_crc(dut):
     assert node.sent == [(rx[0], rx[1], False)], "REFLEX acknowledged it"
     assert await bus_log(b) == C.reflex_bytes(*tx) + C.reflex_bytes(*rx)
     assert not node.errors and not node.ack_errors, (node.errors, node.ack_errors)
+    sigrok_can(b, can_frame(*tx), can_frame(*rx))
 
 
 async def ignored_then_good(b, node, frame, want_log):

@@ -42,3 +42,7 @@ async def wiegand_26_bit_card(dut):
     assert rebuilt == bits, f"bits {rebuilt}\nsent {bits}"
     assert wiegand.parse26(rebuilt) == (0x7B, 0xBEEF)
     assert b.error == 0
+    # sigrok's wiegand decoder: the 26 bits it saw on D0/D1, in order
+    b.sigrok("wiegand", {"d0": "in0", "d1": "in1"}, "wiegand",
+             [f"26 bits {''.join(map(str, bits))}"], parse=None,
+             combine=lambda got: [t for t in got if " bits " in t])

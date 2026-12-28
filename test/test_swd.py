@@ -83,6 +83,13 @@ async def swd_write_and_read_back(dut):
     assert await read(b, 0x4) == (S.OK, 0x5000_0000)
     assert [x[1] for x in t.transfers] == [S.OK] * 4
     assert not t.errors, t.errors
+    # sigrok's swd decoder: the switch sequence, then each request (DP
+    # register by name), its ACK and its data
+    b.sigrok("swd", {"swclk": "out0", "swdio": "uio0"}, "swd",
+             ["LINERESET", "JTAG->SWD", "LINERESET",
+              "W CTRL/STAT", "OK", "0x50000000", "W SELECT", "OK", "0x000000f0",
+              "W ABORT", "OK", "0x0000001e", "R CTRL/STAT", "OK", "0x50000000"],
+             parse=None)
 
 
 @cocotb.test()
@@ -102,3 +109,8 @@ async def swd_wait_skips_the_data_phase(dut):
     assert await read(b, 0x4) == (S.OK, 0x1234_5678)
     assert not t.errors, t.errors
     assert b.error == 0
+    # a WAIT ends the transfer: sigrok sees no data phase after either one
+    b.sigrok("swd", {"swclk": "out0", "swdio": "uio0"}, "swd",
+             ["LINERESET", "JTAG->SWD", "LINERESET", "IDCODE", "WAIT",
+              "W CTRL/STAT", "WAIT", "W CTRL/STAT", "OK", "0x12345678",
+              "R CTRL/STAT", "OK", "0x12345678"], parse=None)

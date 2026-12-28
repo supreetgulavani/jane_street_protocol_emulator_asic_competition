@@ -189,6 +189,10 @@ to catch what the others miss:
    the first run missed; functional coverage, sampled
    from the reference model, hits 180 of 181 feature bins (the last cannot
    happen). What each misses is listed.
+8. **sigrok's protocol decoders** (sigrok.org) read the same pins in 52
+   tests of 16 protocols and must decode what each test sent or expected
+   (`make sigrok`). Writing these checks found a bad CAN test frame and
+   several limits of the decoders, which are listed.
 
 The bug log keeps a score per layer. Most bugs were in programs, bus models
 and the proofs. The frame buffer proof found the only two design errors in

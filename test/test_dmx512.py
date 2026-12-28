@@ -40,7 +40,9 @@ async def dmx512_two_packets(dut):
     box = []
     cocotb.start_soon(capture(dut, box))
     pkts = [[0x00, 0, 64, 128, 192, 255, 17], [0x00, 255, 0, 1, 2]]
+    marks = []
     for p in pkts:
+        marks.append(b.cycles)
         await b.tx_push(*p)
         await b.wait_evt(timeout=200_000)
         await b.clear_flags()
@@ -52,4 +54,14 @@ async def dmx512_two_packets(dut):
     brk = max(t for lvl, t in runs if lvl == 0)
     assert brk >= 88_000, f"BREAK {brk:.0f} ns"
     assert b.error == 0
+    # sigrok's dmx512 decoder, one packet at a time: it looks for the next
+    # BREAK only after slot 512 or a bad stop bit, so with short packets it
+    # would take the start of the next BREAK as a slot and miss the rest
+    marks.append(b.cycles)
+    for k, p in enumerate(pkts):
+        want = []
+        for slot, v in enumerate(p):
+            want += ["Start code" if slot == 0 else f"Channel {slot}", f"{v} / {v:#x}"]
+        b.sigrok("dmx512", {"dmx": "out0"}, "dmx512=startcode:channel:data:error", want,
+                 parse=None, since=marks[k], until=marks[k + 1])
     dut._log.info(f"DMX512: {len(pkts)} packets, BREAK {brk / 1000:.1f} us")

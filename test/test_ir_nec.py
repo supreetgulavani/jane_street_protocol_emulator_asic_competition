@@ -46,4 +46,10 @@ async def ir_nec_frame(dut):
     f = ir_nec.carrier_hz(e, US)
     assert abs(f - 38_000) < 38_000 * 0.01, f"carrier {f:.0f} Hz"
     assert b.error == 0
+    # sigrok's ir_nec decoder, finding the 38 kHz carrier itself; NEC's
+    # timing within its +-5 %
+    b.sigrok("ir_nec", {"ir": "out0"}, "ir_nec=addr:addr-inv:cmd:cmd-inv:warnings",
+             [f"Address: 0x{addr:02X}", f"Address#: 0x{addr ^ 0xFF:02X}",
+              f"Command: 0x{cmd:02X}", f"Command#: 0x{cmd ^ 0xFF:02X}"],
+             {"polarity": "active-high", "cd_freq": 38000}, parse=None)
     dut._log.info(f"NEC: {[hex(x) for x in data]}, carrier {f:.0f} Hz")

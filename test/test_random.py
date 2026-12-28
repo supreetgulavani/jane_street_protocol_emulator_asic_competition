@@ -222,6 +222,12 @@ def _random_rule(rnd, st, with_mem):
         f["mem_op"] = I.M_STORE
     elif with_mem and rnd.random() < 0.5:
         f["mem_op"] = I.M_NONE
+    # without the fill nothing may read the buffer: the SRAM keeps what earlier
+    # tests and seeds left in it over a reset, and the model starts at 0. A
+    # slot TX ('ptr' with a TX op) reads it; a slot RX only writes it.
+    if (not with_mem and f["mem_op"] == I.M_PTR
+            and f["lane_op"] in (I.L_TX, I.L_TX_CRC)):
+        f["mem_op"] = I.M_NONE
     f["link"] = 0
     f["next"] = st if rnd.random() < 0.5 else rnd.randrange(N_STATES)
     f["f_halt"] = 1 if rnd.random() < 0.005 else 0
@@ -301,8 +307,11 @@ def _sram_memory(dut):
 
 async def fill_frame_buffer(b, dut, rnd):
     """The same random bytes in the RTL's SRAM and in the model; False if
-    the SRAM cannot be reached (then no rule loads from the buffer)."""
-    mem = _sram_memory(dut)
+    the SRAM cannot be reached (gate level). Then nothing reads the buffer:
+    no load_mem, no slot TX, no host reads.
+    REFLEX_NO_FILL=1 takes that path on the RTL too, so a gate-level seed
+    can be replayed there: the seed then makes the same program."""
+    mem = None if os.environ.get("REFLEX_NO_FILL", "0") != "0" else _sram_memory(dut)
     if mem is None:
         return False
     h, per = mem
@@ -400,6 +409,6 @@ async def structured_programs_lockstep(dut):
         per_seed.append((seed, fired, distinct, states))
         dut._log.info(f"structured seed {seed}: {fired} rule firings, {distinct} of "
                       f"{N_STATES * 4} rules, {states} of {N_STATES} states"
-                      f"{'' if mem else ', frame buffer not filled (no load_mem)'}, no mismatch")
+                      f"{'' if mem else ', frame buffer not filled (nothing reads it)'}, no mismatch")
     write_summary(per_seed, cycles, "random_summary_structured.txt", "structured random")
     assert min(x[3] for x in per_seed) >= N_STATES // 2, "a structured program got stuck"

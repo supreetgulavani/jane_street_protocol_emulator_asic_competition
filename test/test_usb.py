@@ -10,6 +10,7 @@ import cocotb
 from cocotb.triggers import Timer
 
 from bench import Bench, program, until
+import sigrok
 from models import usb as U
 from reflex_c import isa as I
 
@@ -198,13 +199,53 @@ async def enumerate_keyboard(host, fw):
     assert fw.config == 1
 
 
-def check_bus(host, b, fw):
+async def check_bus(host, b, fw):
     assert fw.crash is None, f"firmware: {fw.crash!r}"
     assert not host.errors, host.errors
     assert host.turnaround and 2 <= min(host.turnaround) and max(host.turnaround) <= 7.5, \
         f"turnaround {min(host.turnaround):.2f} to {max(host.turnaround):.2f} bit times"
     assert all(1250 <= w <= 1500 for w in host.eop_ns), f"EOP SE0 {set(round(w) for w in host.eop_ns)} ns"
     assert b.error == 0
+    await sigrok_usb(b, host)
+
+
+# sigrok's usb_signalling + usb_packet decoders (low speed) read every packet
+# on D+/D-, recompute its CRC5 or CRC16, and give a one-line summary; the
+# summaries must be the packets in the host model's log, in bus order, and a
+# CRC sigrok finds wrong shows as "CRC5 ERROR" / "CRC16 ERROR"
+USB_ANN = "usb_packet=crc5-err:crc16-err:" + ":".join(
+    "packet-" + p for p in ("out", "in", "sof", "setup", "data0", "data1", "data2",
+                            "mdata", "ack", "nak", "stall", "nyet", "pre", "err",
+                            "split", "ping", "reserved", "invalid"))
+_PID = {U.OUT: "OUT", U.IN: "IN", U.SETUP: "SETUP", U.DATA0: "DATA0", U.DATA1: "DATA1",
+        U.ACK: "ACK", U.NAK: "NAK", U.STALL: "STALL"}
+
+
+def usb_summary(pkt):
+    """A packet (PID first, CRC last) as sigrok's usb_packet summarises it;
+    a data packet whose CRC16 is wrong (the bad-CRC test sends one) comes
+    after sigrok's error (which it gives first)."""
+    pid = _PID[pkt[0]]
+    if pid in ("OUT", "IN", "SETUP"):
+        addr, ep = pkt[1] & 0x7F, (pkt[1] >> 7) | ((pkt[2] & 0x07) << 1)
+        return [f"{pid} ADDR {addr} EP {ep}"]
+    if pid.startswith("DATA"):
+        body = "".join(f" {v:02X}" for v in pkt[1:-2])
+        return ([] if U.crc16_ok(pkt) else ["CRC16 ERROR"]) + [f"{pid} [{body} ]"]
+    return [pid]
+
+
+async def sigrok_usb(b, host):
+    if not sigrok.ENABLED:
+        return
+    await Timer(20, unit="us")                  # idle after the last packet: sigrok closes it
+    want = []
+    for kind, pkt in host.log:
+        if kind in ("tx", "rx"):
+            want += usb_summary([int(x, 16) for x in pkt])
+    b.sigrok("usb_signalling", {"dp": "uio0", "dm": "uio1"}, USB_ANN, want,
+             {"signalling": "low-speed"}, stack=[("usb_packet", {"signalling": "low-speed"})],
+             parse=lambda t: t.split(":")[0] if "ERROR" in t else t)
 
 
 @cocotb.test()
@@ -220,7 +261,7 @@ async def usb_enumerates_as_keyboard(dut):
     assert fw.resets == 1, "one bus reset; the keep-alives are not resets"
     assert fw.done == 8 and len(fw.requests) == 8
     assert host.nak > 0, "the firmware is slower than the bus: REFLEX NAKed"
-    check_bus(host, b, fw)
+    await check_bus(host, b, fw)
 
 
 @cocotb.test()
@@ -242,7 +283,7 @@ async def usb_keyboard_reports(dut):
         await host.send(U.token(U.IN, 7, 1))
         assert await host.recv() == [U.NAK]
     assert fw.sent_keys == keys
-    check_bus(host, b, fw)
+    await check_bus(host, b, fw)
 
 
 @cocotb.test()
@@ -253,7 +294,7 @@ async def usb_set_report_with_data(dut):
     await host.control_out(0, req(0x21, 0x09, 0x0200, 0, 1), [0x02])
     await until(lambda: fw.done)
     assert fw.out_data == [[0x02]] and fw.done == 1
-    check_bus(host, b, fw)
+    await check_bus(host, b, fw)
 
 
 @cocotb.test()
@@ -275,7 +316,7 @@ async def usb_bad_crc_gets_no_handshake(dut):
     assert fw.requests == [], "a bad packet is not reported"
     assert await host.control_in(0, good) == DEVICE
     assert len(fw.requests) == 1
-    check_bus(host, b, fw)
+    await check_bus(host, b, fw)
 
 
 @cocotb.test()
@@ -298,4 +339,4 @@ async def usb_lost_ack_resends(dut):
     await host.out(0, 0, U.DATA1, [])
     await until(lambda: fw.done)
     assert fw.done == 1 and fw.mode is None
-    check_bus(host, b, fw)
+    await check_bus(host, b, fw)

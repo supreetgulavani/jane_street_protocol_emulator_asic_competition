@@ -27,6 +27,7 @@ async def run_tx(dut, baud, data):
     assert rx.framing_errors == 0
     chk.check()
     assert b.evt == 1 and b.error == 0
+    b.sigrok("uart", {"rx": "out0"}, "uart=rx-data", data, {"baudrate": baud})
     dut._log.info(f"UART TX {baud}: {len(data)} bytes, worst edge error "
                   f"{chk.worst * 100:.2f}% of a bit")
 
@@ -61,6 +62,7 @@ async def run_rx(dut, name, prog_baud, line_baud, data, sync=False):
     got = await b.rx_drain()
     assert got == list(data), f"sent {data}, engine received {got}"
     assert b.error == 0
+    b.sigrok("uart", {"rx": "in0"}, "uart=rx-data", frames, {"baudrate": line_baud})
     return b
 
 
@@ -125,6 +127,8 @@ async def uart_tx_8e1(dut):
     assert rx.bytes == data, f"sent {data}, model received {rx.bytes}"
     assert rx.parity_errors == 0 and rx.framing_errors == 0
     assert b.evt == 1 and b.error == 0
+    b.sigrok("uart", {"rx": "out0"}, "uart=rx-data", data,
+             {"baudrate": 115200, "parity": "even"})
 
 
 @cocotb.test()

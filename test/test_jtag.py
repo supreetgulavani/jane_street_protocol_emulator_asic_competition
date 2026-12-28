@@ -3,6 +3,8 @@ TAP reset, IDCODE, an IR scan, a write and read-back of a 32-bit data
 register, BYPASS, and a scan whose bytes the host is slow to supply.
 Lockstep with the reference model is on."""
 
+import re
+
 import cocotb
 
 from bench import Bench, program, bit
@@ -28,6 +30,18 @@ async def scan(b, kind, data):
     await b.wait_evt()
     await b.clear_flags()
     return await b.rx_drain()
+
+
+def jtag_token(t):
+    """sigrok's jtag: "IR TDI: 10000000 (0x80), 8 bits" -> "IR TDI 0x80/8";
+    a TAP state name stays as it is."""
+    m = re.fullmatch(r"(IR|DR) (TDI|TDO): [01]+ \(0x([0-9a-fA-F]+)\), (\d+) bits", t)
+    return f"{m[1]} {m[2]} {int(m[3], 16):#x}/{m[4]}" if m else t
+
+
+def runs(seq):
+    """Consecutive repeats collapsed (sigrok names the state on every TCK)."""
+    return [x for i, x in enumerate(seq) if i == 0 or seq[i - 1] != x]
 
 
 def le(v, n=4):
@@ -74,6 +88,16 @@ async def jtag_ir_scan_write_and_read_back(dut):
     path = [s for i, s in enumerate(tap.visited) if i == 0 or tap.visited[i - 1] != s]
     assert path[-6:] == [J.SEL_DR, J.CAP_DR, J.SH_DR, J.EX1_DR, J.UPD_DR, J.IDLE], path[-6:]
     assert not tap.violations, tap.violations
+    # sigrok's jtag decoder follows the TAP from TMS alone and reads every
+    # scan: the 8-bit IR scan (USER in bits 7:4; out comes the capture value
+    # 0101, then the first 4 bits sent) and both 32-bit DR scans
+    b.sigrok("jtag", {"tck": "out0", "tms": "out1", "tdi": "out2", "tdo": "in0"},
+             "jtag=test-logic-reset:bitstring-tdi:bitstring-tdo",
+             ["TEST-LOGIC-RESET",
+              f"IR TDI {J.I_USER << 4:#x}/8", f"IR TDO {J.IR_CAPTURE:#x}/8",
+              "DR TDI 0xdeadbeef/32", "DR TDO 0x0/32",
+              "DR TDI 0xbadf00d/32", "DR TDO 0xdeadbeef/32"],
+             parse=jtag_token, combine=runs)
 
 
 @cocotb.test()

@@ -45,6 +45,11 @@ async def midi_in_running_status(dut):
     assert got == stream, f"RX {got}"
     assert midi_messages(got) == [(0x90, 0x3C, 0x64), (0x90, 0x40, 0x64), (0x80, 0x3C, 0x00)]
     assert b.error == 0
+    b.sigrok("uart", {"rx": "in0"}, "midi",
+             ["Channel 1: note on (note = 60 'C4', velocity = 100)",
+              "Channel 1: note on (note = 64 'E4', velocity = 100)",       # running status
+              "Channel 1: note off (note = 60 'C4', velocity = 0)"],
+             {"baudrate": BAUD}, stack=[("midi", None)], parse=None)
 
 
 @cocotb.test()
@@ -59,3 +64,8 @@ async def midi_out(dut):
     await b.tx_push(*stream)
     await Timer(round(bit_ns(BAUD) * (10 * len(stream) + 3)), unit="ns")
     assert rx.bytes == stream and rx.framing_errors == 0, f"wire {rx.bytes}"
+    b.sigrok("uart", {"rx": "out0"}, "midi",
+             ["Channel 1: program change to instrument 6 (assuming Electric Piano 2)",
+              "Channel 1: control change 'channel volume MSB (formerly main volume)' "
+              "(param = 0x7f)"],
+             {"baudrate": BAUD}, stack=[("midi", None)], parse=None)

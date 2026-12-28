@@ -90,14 +90,23 @@ each layer is there to catch what the others cannot.
    error, USB turnaround and EOP width, 10BASE-T TP_IDL, interframe gap and
    collision response.
 
-6. **Mutation of the tests.** A passing test is only evidence if it would
+6. **A second reading of the wire by sigrok.** sigrok is the open-source
+   logic-analyser suite; its protocol decoders (libsigrokdecode) are used
+   on real captures. With `make sigrok` the bench records the pins on every
+   clock edge and 52 tests hand the recording to sigrok's own decoder for
+   the protocol: what sigrok reads must be what the test sent or expected,
+   byte for byte, down to ACKs, parity and the USB and Modbus CRCs, which
+   sigrok computes itself. 16 protocols have a decoder; see
+   [sigrok's protocol decoders](#sigroks-protocol-decoders).
+
+7. **Mutation of the tests.** A passing test is only evidence if it would
    fail on a wrong design, so the key checks are shown to bite by breaking
    the program on purpose: a USB turnaround of 1 bit time, a CAN node
    without the TX read-back check (the bus jams), a 10BASE-T interframe gap
    of 6 µs, and a 10BASE-T length cap past the end of its buffer are each
    caught.
 
-7. **Gate level and the real memory.** The RTL suite runs with IHP's own
+8. **Gate level and the real memory.** The RTL suite runs with IHP's own
    Verilog model of the SRAM macro by default. CI hardens the design with
    LibreLane, runs the Tiny Tapeout precheck, and runs the cocotb suite on
    the post-route netlist, lockstep included. Since 22 Dec that run leaves
@@ -105,7 +114,7 @@ each layer is there to catch what the others cannot.
    the full suite last passed on the netlist at 26c4e10. The modules left
    out, and why, are in the gate-level row of the table below.
 
-8. **Honest bookkeeping.** Every bug found is logged with the layer that
+9. **Honest bookkeeping.** Every bug found is logged with the layer that
    caught it (below). A score is kept per layer, including the
    uncomfortable result that, so far, these layers have found no design
    error in the RTL, and why that is weaker news than it sounds.
@@ -118,7 +127,7 @@ framing, timer arithmetic, data-path ops and the compiler by proof (tested
 only); the lane's bit timing and Manchester receive decoding by proof (the
 lane proof covers what is sent and the bit stream after decoding). Code
 coverage of the RTL suite is measured (see [Code coverage](#code-coverage)):
-97.9% of lines, 96.9% of branches; functional coverage, 166 of 181 bins.
+99.6% of lines, 98.6% of branches; functional coverage, 180 of 181 bins.
 The FPGA build and a simulation of the board path exist (`fpga/`); results
 on the board are not recorded here.
 
@@ -139,6 +148,7 @@ on the board are not recorded here.
 | Synthesis check | Yosys | as above | `make synth` |
 | SRAM behaviour | IHP's Verilog model of `RM_IHPSG13_1P_256x64_c2_bm_bist` | from the PDK | default in `make sim` |
 | CRC reference | Python `zlib.crc32`, the standards' test vectors | | in the bus models |
+| Protocol decoders from outside the project | sigrok-cli with libsigrokdecode's decoders (sigrok.org) | sigrok-cli 0.7.2, libsigrokdecode 0.5.3, libsigrok 0.5.2 (Ubuntu packages) | `make sigrok` |
 | Harden, precheck, gate-level tests | LibreLane via the Tiny Tapeout GDS action, on GitHub Actions | `tt-gds-action@ttihp27a` | every push |
 | FPGA build | Vivado | 2024.2 | `fpga/build.tcl` |
 | Everything above in order | | | `make verify` (alias `make verification`) |
@@ -158,11 +168,12 @@ are run separately.
 | RTL suite, lockstep with the reference model on every clock edge | cocotb 2.1 + Icarus, IHP SRAM macro model | 134 of 134 pass in 30 modules (27 Dec 2026, CI `test` at c576d51, 58 min on the runner; with the directed tests for code-coverage gaps). Before: 126 of 126 in 29 modules (23 Dec, `make verify`) |
 | Protocol tests vs independent bus models | own models in `test/models` | part of the suite: UART, SPI, I2C, 1-Wire, JTAG, SWD, PS/2, CAN, USB low-speed, 10BASE-T, BMC, HDLC, Modbus RTU, LIN, DMX512, WS2812, IR NEC, Wiegand, MIDI, PULSEWIRE |
 | Timing checkers | `checkers/` and per-test measurements | part of the suite |
+| Bus traffic through sigrok's decoders | `make sigrok` (`REFLEX_SIGROK=1`, `test/sigrok.py`) | 28 Dec 2026: 87 decodes in 52 tests of 16 modules, 1 027 decoded items, every one as the test expects; the 16 modules pass, 68 of 68 tests. See [sigrok's protocol decoders](#sigroks-protocol-decoders) |
 | Random regression | `test_random.py`, 6 seeds × 12 000 cycles in the suite; `make random` runs 40 seeds × 20 000 cycles | pass on 9 Dec 2026 (`make verify`, after the frame buffer fixes): 79 967 rule firings, no mismatch; rules exercised per seed min 0, median 9, max 25 of 32; seed 1035 fired none (coverage weak, see Approach). Structured generator (28 Dec 2026, `structured_programs_lockstep`, same seeds and length): 6 seeds in the suite, no mismatch, 17 894 rule firings, rules per seed min 10, median 15, max 19, states visited min 5, median 7, max 8; 20 more seeds of 20 000 cycles (bases 2000 to 5000): no mismatch, 87 803 rule firings, rules per seed min 4, median 16, max 22, states visited min 4, median 8. On the netlist the SRAM is not reachable by name, so it runs there without frame-buffer loads |
 | Formal | SymbiYosys + Yices 2.8.0 | `prove` and `reach` re-run on 7 Dec 2026 RTL: **proven**, non-vacuity confirmed. Lane proof (21 Dec, with BMC and HDLC flags): **proven**, 15 of 15 cover points reached. The core proof now includes the parity bit. Frame buffer proof (9 Dec): **proven**, 9 of 9 cover points reached. Full `make mutate` on 21 Dec 2026 RTL (26c4e10): 43 of 43 bugs caught with traces from reset (12 core, 21 lane, 10 frame buffer); the controls and the equivalent mutant pass. Re-run 26 Dec 2026 on the same RTL: same result. After the property blocks moved under `REFLEX_PROPS` (376a2ea, 27 Dec): every proof passes again and every mutant's anchor line is still found (the full mutation run was not repeated; synthesis output is unchanged, the netlist identical) |
 | Simulation mutants (TIMER_SCALE, PIN_INV: logic outside the proofs) | `test/sim_mutate.py`, `make sim-mutate` | 12 of 12 bugs caught by the RTL suite (24 Dec 2026); the control (no change) passes `test_reconf` and the four protocol tests that use the features. See [Simulation mutants](#simulation-mutants) |
 | Harden, precheck | LibreLane via the Tiny Tapeout GDS action | pass in CI (`docs/hardening.md`) |
-| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added): 116 of 116 pass at c576d51 (27 Dec 2026, the directed tests included), 1 h 44 min on the runner; 109 of 109 at ebcd922, 2 h 01 min. Before that 21 modules, 108 of 108 at 199bdec, 1 h 36 min. Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
+| Gate-level simulation | cocotb on the post-route netlist, lockstep on (CI `gl_test`) | full suite, 125 of 125 pass at commit 26c4e10 (21 Dec 2026), 4 h 30 min. From then on CI runs a subset (`test/Makefile`): 22 of the 30 modules from 26 Dec (`test_reprogram` added): 118 of 119 at e8b008d (28 Dec 2026, 2 h 18 min with the harden): the new structured random test failed on its second seed, a bench bug (bug 25), fixed and the test passed on the netlist locally after the fix (6 of 6 seeds). 116 of 116 pass at c576d51 (27 Dec 2026, the directed tests included), 1 h 44 min on the runner; 109 of 109 at ebcd922, 2 h 01 min. Before that 21 modules, 108 of 108 at 199bdec, 1 h 36 min. Left out: `test_ir_nec`, `test_ir_nec_rx`, `test_eth`, `test_wiegand`, `test_ps2`, `test_modbus`, `test_lin` and `test_midi`. They are the slowest in RTL (45 to 709 s each, 2 297 s of the 3 459 s run; about 5 times that on the netlist) because they send whole frames at the real bit rate. What they add over the subset is program timing, which does not change between RTL and netlist; every block they use (pin I/O, filter, timers, shift/CRC, lane, frame buffer) runs on the netlist in the subset. `test_ir_nec_rx` was not added: it alone would add about 37 min |
 | FPGA | Nexys A7-100T (`fpga/`) | builds; board results not recorded here |
 | Code coverage (RTL suite under Verilator) | `make coverage`, `scripts/coverage_summary.py` | 28 Dec 2026: the suite passes under Verilator too, 137 of 137 in 30 modules (with the structured random generator, the frame-buffer contention test and the CAN DLC test). Over `src/`: line 99.6% (531 of 533), branch 98.6% (634 of 643), expression 90.3% (922 of 1 021), toggle 88.8% (11 458 of 12 904). 27 Dec, 134 tests with the 7 directed tests: 99.4% and 98.3%; the first run (127 tests, RTL of 26c4e10) had 97.9% and 96.9%. See [Code coverage](#code-coverage) |
 | Protocol suite at 48 MHz | `REFLEX_CLOCK_MHZ=48` (bench clock and every program recompiled) | 27 Dec 2026: 20 protocol modules (`test_ir_nec_rx` left out: it runs its program at 15 MHz on purpose); all pass except 10BASE-T and the SPI target at 5 MHz (both refused by the compiler) and HDLC TX (a constant in cycles); 10BASE-T at 40 MHz compiles and fails. See `hardening.md`, Running at a lower clock |
@@ -226,6 +237,78 @@ Engine claims, measured (`test_core`):
   (`deadline_relative_timers_do_not_drift`); a missed `+=` deadline raises
   OVERRUN (`missed_deadline_is_reported`);
 - raw rule words that try to drive an open-drain channel high never do.
+
+## sigrok's protocol decoders
+
+`make sigrok` runs the 16 protocol modules below with `REFLEX_SIGROK=1`.
+The bench then records, on every clock edge, the uio lines as the bus sees
+them (low when the chip or the outside world pulls them), `ui_in` as the
+outside world drives it and `uo_out`: 32 channels at the clock rate
+(`test/sigrok.py` lists them). Where a test calls `b.sigrok(...)`, the
+recording so far (or a window of it) goes to `sigrok-cli` as a raw logic
+file, sigrok's decoder for the protocol reads it, and its annotations must
+equal what the test sent or expected; the call fails the test if not, and
+keeps the capture in `test/sigrok_out/`. Without `REFLEX_SIGROK` the calls do
+nothing, so `make sim` and CI are unchanged. sigrok-cli comes from the
+`PATH` (Debian and Ubuntu: `apt install sigrok-cli`) or `SIGROK_CLI`.
+
+Run on 28 Dec 2026 (sigrok-cli 0.7.2, libsigrokdecode 0.5.3): every
+decode agrees.
+
+| Module | sigrok decoder | Tests | What sigrok must read |
+|---|---|---|---|
+| `test_uart` | uart | 8 | every byte, both directions, 9600 to 1 Mbaud, from senders 3% fast and slow, the auto-baud runs, and 8E1 with sigrok checking the parity bit |
+| `test_i2c` | i2c | 8 | START, R/W, address, data, ACK or NACK, repeated START, STOP, in order: controller writes and reads at 100 and 400 kHz, with clock stretching, a NACKed address, and the target's write, read and write-then-read |
+| `test_spi` | spi | 10 | MOSI and MISO bytes in all four modes, controller to 3.57 MHz and target to 5 MHz at every clock phase tried (40 decodes) |
+| `test_can` | can | 8 | ID, RTR, DLC, data and the ACK slot of every frame on the bus, sent and received, at 500 kbit/s and 1 Mbit/s; the winner of both arbitrations; a frame nobody acknowledges; stuff bits after the CRC |
+| `test_onewire` | onewire_link | 1 | reset, presence, then the Read ROM command and 7 ROM bytes from the slots |
+| `test_ir_nec` | ir_nec | 1 | address, inverted address, command, inverted command, sigrok finding the 38 kHz carrier itself and timing each bit within its ±5% |
+| `test_lin` | uart + lin | 1 | break, sync, the protected ID with its parity bits, the 4 data bytes and the enhanced checksum, which sigrok checks |
+| `test_midi` | uart + midi | 2 | note on, a second note on in running status, note off; a program change and a control change |
+| `test_jtag` | jtag | 1 | TAP reset, then the 8-bit IR scan in and out and two 32-bit DR scans in and out, the TAP followed from TMS alone |
+| `test_swd` | swd | 2 | line reset, the JTAG-to-SWD switch, each request by register name, its ACK and data; WAIT with no data phase after it |
+| `test_ps2` | ps2 | 1 | the first scancode frame: start bit, data, odd parity, stop bit |
+| `test_usb` | usb_signalling + usb_packet | 5 | every packet of every test, 505 in all (tokens with address and endpoint, data packets with their bytes, handshakes) equal to the host model's log in bus order, with sigrok recomputing each CRC5 and CRC16; the deliberately bad CRC16 is the one sigrok flags |
+| `test_wiegand` | wiegand | 1 | the 26 bits on D0 and D1 |
+| `test_dmx512` | dmx512 | 1 | start code and every slot value of both packets |
+| `test_modbus` | uart + modbus | 1 | slave 17, function 3, start address 0x6B, 3 registers, and "CRC correct" from sigrok's own CRC |
+| `test_ws2812` | rgb_led_ws281x | 1 | the three LED colours (sent G, R, B) |
+
+No sigrok decoder (0.5.3) for HDLC, 10BASE-T, PULSEWIRE (invented here)
+or the BMC node (BMC as in USB Power Delivery, but not its 4b5b framing,
+which the `usb_power_delivery` decoder needs); those keep only their own
+bus models.
+
+What writing these checks turned up:
+
+- **One bad test frame** (bug 24): a remote frame with the reserved CAN ID
+  0x7F0.
+- **One timing at its minimum.** sigrok's 1-Wire decoder warns "Recovery
+  time not long enough" before the first slot after the presence pulse.
+  The warning is false: the decoder measures the recovery from where its
+  own 480 µs RSTH timer ran out, not from a rising edge (the line had been
+  high for 330 µs). The program's RSTH is Maxim AN126's 70 + 410 µs, so
+  the first slot starts 0.1 µs after that 480 µs minimum. The test expects
+  the warning, and the margin is noted here: a crystal 100 ppm fast would
+  make RSTH 479.95 µs.
+- **Limits of the decoders in 0.5.3**, worked around or left unchecked,
+  each noted at its check in the test:
+  - can: the CRC is not checked (`is_valid_crc` returns True), a remote
+    frame with a DLC above 0 is read as if it had data, and a DLC above 8
+    takes CAN FD's lengths. So the remote frame and the DLC-12 frame have
+    no sigrok check; ISO 11898-1 gives them no data and 8 bytes.
+  - ps2: a frame is taken as 12 falling clock edges, the 12th being the
+    next frame's start bit, so only the first of back-to-back frames
+    decodes, and there is no host-to-device side.
+  - dmx512: the next BREAK is looked for only after slot 512 or a bad stop
+    bit, so short packets are decoded one at a time, each in its own
+    window.
+  - lin: a frame is closed after two idle frame times, so its test waits
+    25 bit times before decoding.
+  - libsigrok's raw file input reads 4 MiB at a time and loses its place
+    where a sample straddles two reads: with 3-byte samples the IR NEC
+    frame went wrong after 1.4 million samples. The capture uses 4-byte
+    samples.
 
 ## Formal
 
@@ -570,6 +653,8 @@ proof property), and host strobes come at least 64 cycles apart.
 | 21 | CAN node: a stuff error raises the lane error but does not stop RX (the bad bit counts as the stuff bit). `can_node` went to IDLE without stopping the receiver, so once the sender let go the idle line arrived as data and the bus log got a stray byte after the frame's real ones. Fixed in the program: `lane rx_stop` on a lane error while receiving | `test_can.can_stuff_error_ignored`, written for a code-coverage gap (27 Dec 2026) | program |
 | 22 | CAN node model: after a frame cut short on a dominant bit (its own stuff error), the idle loop read the line before the model's release took effect and received a phantom frame from the idle line | the same test (the model's error list) | bus model |
 | 23 | The compiler accepted an NRZ or NRZI receiver at 2 cycles a bit, which cannot work. The receiver restarts its bit timer at half a bit on every edge and samples half a bit plus one cycle later. At 2 cycles a bit the next edge comes first, so a line that changes every bit (a preamble) is never sampled and nothing is received, with no error. No program used it. The compiler now asks for at least 3 cycles a bit on NRZ receive (HDLC RX's lowest clock goes from 2 to 4 MHz) | `test_frame.fbuf_host_access_during_lane_traffic`, first written at 2 cycles a bit (28 Dec 2026) | compiler |
+| 24 | `test_can.can_receive_and_acknowledge` sent a remote frame with ID 0x7F0. CAN 2.0A does not allow an identifier whose 7 most significant bits are all recessive (0x7F0 to 0x7FF); the program and the CAN model both took it. The test now uses 0x7EF | reading sigrok's can decoder, which warns on such IDs, while writing its check (28 Dec 2026) | test |
+| 25 | Structured random generator on the netlist, where the SRAM model cannot be filled: a rule's slot TX (`ptr` with a TX op) still read the frame buffer, which held what earlier tests and seeds had stored (the SRAM keeps its contents over a reset), while the new seed's model starts with zeros; the lane sent a byte the model did not have. Fixed in the generator: without the fill nothing reads the buffer. `REFLEX_NO_FILL=1` replays a netlist seed on the RTL (it reproduced this one at the same cycle) | CI `gl_test`, lockstep on the netlist (seed 1001, 28 Dec 2026) | bench |
 
 Rows 14 to 17 are the ones recorded since 1 Dec; the protocol work of 2 to
 7 Dec may have found others that were fixed without an entry.
@@ -587,7 +672,9 @@ Layer score so far: timing checkers 2, compiler 1, lockstep 1 (a bench bug),
 non-vacuity check 1, mutation check 3 (all in the proof itself), lane proof 1
 (a compiler range, bug 18), RTL tests and lockstep 1 (bug 13, an RTL bug introduced while moving the code, not a design
 error), directed tests for coverage gaps 3 (bugs 21 to 23: a program, a
-bus model, a compiler range), frame buffer proof 2 (bugs 19 and 20, both design errors in the
+bus model, a compiler range), sigrok's decoders 1 (bug 24, test data), gate-level lockstep 1 (bug 25, the
+random generator),
+frame buffer proof 2 (bugs 19 and 20, both design errors in the
 RTL, in the slot logic added on 3 Dec). Until the frame buffer proof, no
 design error in the RTL had been found. Lockstep could not have found 19 or
 20: the reference model had the same behaviour, because the RTL and the
@@ -633,17 +720,20 @@ comparison could not see them; each fix below came with a test that does.
 
 ## Next, in order
 
-1. sigrok's protocol decoders run over the simulated waveforms.
-2. Human review of the spec numbers in `checkers/` and of the bus models.
-3. Real devices: the FPGA board, with a bitstream rebuilt from the final
+1. Human review of the spec numbers in `checkers/` and of the bus models.
+2. Real devices: the FPGA board, with a bitstream rebuilt from the final
    RTL, against a PC's USB port and Ethernet NIC, an I2C EEPROM and an SPI
    flash, with logic-analyser captures.
-4. More programs on the unchanged chip: protocols drawn at random from a
+3. More programs on the unchanged chip: protocols drawn at random from a
    list committed beforehand, and MCTP over SMBus (chosen, and labelled
    so).
-5. Compiler: let a constant be a time less some cycles, so that HDLC TX no
+4. Compiler: let a constant be a time less some cycles, so that HDLC TX no
    longer has a 60 MHz cycle count in it. (A warning for a constant more
    than 1% off its time after rounding was added on 28 Dec 2026.)
+5. sigrok on the protocols it could not check here: a newer
+   libsigrokdecode (the git tree has had fixes since 0.5.3) for PS/2 after
+   the first frame and host to device, CAN remote frames with a DLC and
+   DLCs above 8, and the CAN CRC.
 6. Random generator: the frame buffer on the netlist (fill the SRAM there
    too), and a run of the structured generator under `make coverage` to
    see which code-coverage points it adds.

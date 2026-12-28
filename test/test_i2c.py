@@ -15,6 +15,38 @@ FAST = {"T_HD_STA": "0.7us", "T_LOW_A": "0.6us", "T_LOW_B": "1.2us",
         "T_HIGH": "0.7us", "T_SU_STO": "0.7us", "T_BUF": "1.4us"}
 
 
+# sigrok's i2c decoder, its annotations shortened: "S W AW:50 A DW:A5 A P"
+# (the R/W bit's own annotation starts before the address's)
+I2C_ANN = ("i2c=start:repeat-start:stop:ack:nack:address-read:address-write:"
+           "data-read:data-write")
+_I2C_SHORT = {"Start": "S", "Start repeat": "Sr", "Stop": "P", "ACK": "A",
+              "NACK": "N", "Address read": "AR", "Address write": "AW",
+              "Data read": "DR", "Data write": "DW", "Read": "R", "Write": "W"}
+
+
+def i2c_token(text):
+    name, _, val = text.partition(": ")
+    return _I2C_SHORT[name] + (":" + val if val else "")
+
+
+def sigrok_i2c(b, expect):
+    b.sigrok("i2c", {"scl": f"uio{SCL}", "sda": f"uio{SDA}"}, I2C_ANN,
+             expect.split(), parse=i2c_token)
+
+
+def wr(addr, data):
+    """sigrok tokens of an address-write and its data bytes."""
+    t = [f"W AW:{addr:02X} A"] + [f"DW:{d:02X} A" for d in data]
+    return " ".join(t)
+
+
+def rd(addr, data):
+    """... of an address-read whose last byte the controller NACKs."""
+    t = [f"R AR:{addr:02X} A"] + [f"DR:{d:02X} {'A' if i < len(data) - 1 else 'N'}"
+                                for i, d in enumerate(data)]
+    return " ".join(t)
+
+
 def bus(b, dut):
     return (dut.uio_line, lambda: b.line(SCL), lambda: b.line(SDA),
             lambda low: b.pull(SCL, low), lambda low: b.pull(SDA, low))
@@ -44,6 +76,7 @@ async def ctrl_write(dut, fast, stretch_ns=0):
     assert b.error == 0
     assert b.line(SCL) == 1 and b.line(SDA) == 1, "bus released after STOP"
     chk.check()
+    sigrok_i2c(b, f"S {wr(ADDR, data)} P")
     f = 1e6 / chk.min["period"]
     dut._log.info(f"I2C controller write, {'fast' if fast else 'standard'} mode"
                   f"{', target stretching' if stretch_ns else ''}: "
@@ -71,29 +104,31 @@ async def i2c_controller_clock_stretch(dut):
 async def i2c_controller_read_100k(dut):
     """Standard mode: the engine reads three bytes from the target model, one
     START and one STOP, every timing limit checked."""
-    rd = [0x12, 0x80, 0xFE]
-    b, tgt, chk = await ctrl_setup(dut, "i2c_ctrl_read.rfx", False, read_data=rd)
+    rd_data = [0x12, 0x80, 0xFE]
+    b, tgt, chk = await ctrl_setup(dut, "i2c_ctrl_read.rfx", False, read_data=rd_data)
     await b.tx_push((ADDR << 1) | 1, 0, 0, 0)      # address + one byte per read
     await b.run()
     await b.wait_evt()
     await b.cycles_wait(400)
     got = await b.rx_drain()
-    assert got == rd, f"engine read {got}"
+    assert got == rd_data, f"engine read {got}"
     assert (tgt.starts, tgt.stops) == (1, 1) and b.error == 0
     chk.check()
+    sigrok_i2c(b, f"S {rd(ADDR, rd_data)} P")
 
 
 @cocotb.test()
 async def i2c_controller_read_400k(dut):
     """Fast mode (400 kHz): the same read of two bytes."""
-    rd = [0xC3, 0x01]
-    b, tgt, chk = await ctrl_setup(dut, "i2c_ctrl_read.rfx", True, read_data=rd)
+    rd_data = [0xC3, 0x01]
+    b, tgt, chk = await ctrl_setup(dut, "i2c_ctrl_read.rfx", True, read_data=rd_data)
     await b.tx_push((ADDR << 1) | 1, 0, 0)
     await b.run()
     await b.wait_evt()
     await b.cycles_wait(200)
-    assert await b.rx_drain() == rd and b.error == 0
+    assert await b.rx_drain() == rd_data and b.error == 0
     chk.check()
+    sigrok_i2c(b, f"S {rd(ADDR, rd_data)} P")
 
 
 @cocotb.test()
@@ -108,6 +143,7 @@ async def i2c_controller_nack(dut):
     assert (tgt.starts, tgt.stops) == (1, 1) and tgt.addressed == 0
     assert b.line(SCL) == 1 and b.line(SDA) == 1
     chk.check()
+    sigrok_i2c(b, "S W AW:22 N P")
 
 
 @cocotb.test()
@@ -176,6 +212,8 @@ async def target_rw(dut, fast):
     assert b.error == 0
     assert int(dut.uio_oe.value) & 3 == 0, "target lets go of the bus when idle"
     chk.check()
+    sigrok_i2c(b, f"S {wr(ADDR, data)} P S {rd(ADDR, [0xA7, 0x18])} P "
+                  f"S {wr(ADDR, [0x99])} Sr {rd(ADDR, [0x6D])} P")
     dut._log.info(f"I2C target {'fast' if fast else 'standard'} mode: bus minimums in ns: "
                   f"{chk.summary()}")
 

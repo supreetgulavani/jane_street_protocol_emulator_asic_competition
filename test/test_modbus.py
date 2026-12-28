@@ -34,6 +34,7 @@ async def modbus_rtu_frames(dut):
     await b.cycles_wait(100)
     req = modbus.with_crc([0x11, 0x03, 0x00, 0x6B, 0x00, 0x03])
     assert req[-2:] == [0x76, 0x87], "CRC of the specification's example"
+    mark = b.cycles
     await send_frame(b, req)
     await ClockCycles(dut.clk, PER_BIT * 4)              # 2.08 ms, inside the 2.005 ms window
     assert b.evt == 0, "EVT came before 3.5 characters of silence"
@@ -42,6 +43,13 @@ async def modbus_rtu_frames(dut):
     assert got == req, f"RX FIFO {[hex(x) for x in got]}"
     assert modbus.crc16(got) == 0, "the host's CRC check over the frame"
     assert b.error == 0
+    # sigrok's uart (8E1) + modbus decoders read the request and check its CRC
+    b.sigrok("uart", {"rx": "in0"}, "modbus",
+             ["Slave ID: 17", "Function 3: Read Holding Registers",
+              "Start at address 0x6B / 30108", "Read 3 units of data", "CRC correct"],
+             {"baudrate": 19200, "parity": "even"},
+             stack=[("modbus", {"cschannel": "RX", "scchannel": "TX"})], parse=None,
+             since=mark)
     await b.clear_flags()
     await send_frame(b, modbus.with_crc([0x01, 0x06, 0x00, 0x01, 0x00, 0x03]), bad=2)
     await ClockCycles(dut.clk, PER_BIT * 50)

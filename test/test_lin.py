@@ -11,6 +11,7 @@ import cocotb
 from cocotb.triggers import RisingEdge
 
 from bench import CLOCK_HZ, Bench, program
+import sigrok
 from models import lin
 
 PER_BIT = CLOCK_HZ / 19200       # 3125 cycles at 60 MHz
@@ -65,6 +66,13 @@ async def lin_slave_answers_its_id(dut):
     got = lin.read_bytes(bus.line, start + round(PER_BIT * (14 + 20)), PER_BIT, 5)
     assert got == data + [cs], f"master read {[hex(x) for x in got]}"
     assert b.error == 0
+    if sigrok.ENABLED:          # sigrok's lin closes a frame after two idle frame times
+        await b.cycles_wait(round(PER_BIT * 25))
+    # (sigrok's lin, version 2: the enhanced checksum; it says when it is wrong)
+    b.sigrok("uart", {"rx": "in0"}, "lin",
+             ["Break condition", "Sync", f"ID: 01 Parity: {lin.pid(0x01) >> 6} (ok)"]
+             + [f"Data: 0x{d:02X}" for d in data] + [f"Checksum: 0x{cs:02X}"],
+             {"baudrate": 19200}, stack=[("lin", None)], parse=None)
 
 
 @cocotb.test()

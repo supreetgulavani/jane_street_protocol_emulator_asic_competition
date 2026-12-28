@@ -12,6 +12,13 @@ from checkers.spi import SpiTimingChecker
 # target pins    : sclk in[1], mosi in[2], cs in[3]; miso uio[0]
 
 
+def sigrok_spi(b, mode, pins, mosi, miso):
+    """sigrok's spi decoder reads the same MOSI and MISO bytes."""
+    opts = {"cpol": mode >> 1, "cpha": mode & 1}
+    b.sigrok("spi", pins, "spi=mosi-data", mosi, opts)
+    b.sigrok("spi", pins, "spi=miso-data", miso, opts)
+
+
 def ctrl_program(mode, sclk="1MHz"):
     name = "spi_ctrl_cpha1.rfx" if mode & 1 else "spi_ctrl_cpha0.rfx"
     subs = (("pin sclk = out[0] idle 0", "pin sclk = out[0] idle 1"),) if mode & 2 else ()
@@ -48,6 +55,8 @@ async def run_ctrl(dut, mode, sclk="1MHz"):
     assert got == reply + [reply[0]], f"mode {mode}: engine read {got}"
     chk.check()
     assert get("cs") == 1 and b.error == 0
+    sigrok_spi(b, mode, {"clk": "out0", "mosi": "out1", "cs": "out2", "miso": "in0"},
+               data + [0x77], reply + [reply[0]])
     dut._log.info(f"SPI controller mode {mode}: MOSI setup {chk.min_su:.0f} ns, "
                   f"hold {chk.min_h:.0f} ns")
 
@@ -92,7 +101,7 @@ async def run_target(dut, mode, sclk_hz, frames=2, phase_ns=0):
     cocotb.start_soon(_watch(dut, chk))
     await b.cycles_wait(20)
     await Timer(phase_ns + 1, unit="ns")      # where the SPI edges fall inside a clock cycle
-    sent = []
+    sent, replies = [], []
     for k in range(frames):
         reply = [0xC5 ^ k, 0x0F, 0x80]
         await b.tx_push(*reply)
@@ -101,11 +110,14 @@ async def run_target(dut, mode, sclk_hz, frames=2, phase_ns=0):
         assert got == reply, (f"mode {mode} at {sclk_hz / 1e6:g} MHz: controller model "
                               f"read {got}, expected {reply}")
         sent += data
+        replies += reply
         await b.cycles_wait(20)
         rx = await b.rx_drain()
         assert rx == data, f"mode {mode}: engine received {rx}, sent {data}"
     assert b.error == 0
     chk.check()
+    sigrok_spi(b, mode, {"clk": "in1", "mosi": "in2", "cs": "in3", "miso": "uio0"},
+               sent, replies)
     # stop the watcher with a flag (it returns at its next edge): cocotb 2.1
     # rejects cancelling the task
     chk.done = True
